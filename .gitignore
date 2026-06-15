@@ -6,3 +6,7 @@ venv/
 dist/
 build/
 *.egg-info/
+data/*.sqlite
+data/*.sqlite-*
+outputs/*
+!outputs/.gitkeep
