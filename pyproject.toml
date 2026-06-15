@@ -1,0 +1,16 @@
+[project]
+name = "outfit-trend-scout"
+version = "0.1.0"
+description = "Local CLI for scouting outfit trends and maintaining a style library."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+outfit-scout = "outfit_scout.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
