@@ -1,66 +1,207 @@
 # Outfit Trend Scout
 
-本地命令行工具，用于维护穿搭风格库和后续生成趋势选题。
+Local CLI for scouting outfit trends, matching them to a curated style library,
+and drafting outfit-board content from local, owned, or authorized materials.
 
-当前只完成 Step 1：项目骨架、默认配置、本地目录和风格库加载验证。
+The project is intentionally CLI-only for the first version. It does not reuse
+login state, bypass platform controls, or download XHS/Taobao platform images as
+publishable assets.
 
-## 验证
+## Current Status
+
+Completed:
+
+- Step 1: Python CLI scaffold, default config, local folders, and a 50-style
+  library in `config/style_library.yaml`.
+- Step 2: low-risk XHS collection path with manual URL fallback, SQLite storage
+  in `data/trends.sqlite`, and dedupe by `platform + note_id`.
+- Step 3: local trend analysis, `analyze --days 7`, `styles stats --days 7`,
+  and tightened style matching based on style names and aliases.
+- Step 4: `generate --count 10` daily Markdown report output under
+  `outputs/YYYY-MM-DD/daily-report.md`.
+- Step 5: local rule-based titles, hashtags, and short copy. No OpenAI API is
+  used.
+- Step 6: outfit-board briefs in `outputs/YYYY-MM-DD/board-briefs.md`.
+- Step 7: local product material library in `data/product_library.csv` and
+  `match-products`.
+- Stage 2 render prototype: `render-board` exports SVG, HTML, and PNG drafts.
+  PNG currently uses Windows System.Drawing through PowerShell, keeping Python
+  runtime dependencies at zero.
+- Material library hardening: `materials check/list/add-internal-image/
+  import-shop-internal/promote`, plus a default material gate before rendering.
+
+Current local demo material state:
+
+- `data/product_library.csv` has 5 demo rows.
+- 4 rows are publishable by default.
+- `demo-hair-clip` is `internal`, so it is excluded from publishable matching
+  unless `--include-internal` is explicit.
+- `materials check` is expected to report `WARN=1 ERROR=0` with the demo data.
+
+## Setup
+
+Use PowerShell from the repository root:
 
 ```powershell
+cd E:\workspace\outfit-trend-scout
 $env:PYTHONPATH = "src"
+```
+
+Optional editable install:
+
+```powershell
+python -m pip install -e .
+```
+
+The project currently has no Python package dependencies.
+
+## Common Commands
+
+Initialize or refresh default local files:
+
+```powershell
 python -m outfit_scout.cli init
+```
+
+List styles:
+
+```powershell
 python -m outfit_scout.cli styles list
 ```
 
-Step 2 离线验证：
+Collect trend records. Non-login keyword collection may return no parseable
+results; manual XHS note URLs are the current fallback:
 
 ```powershell
-$env:PYTHONPATH = "src"
-python scripts\verify_step2.py
+python -m outfit_scout.cli collect --platform xhs --keyword "your keyword" --url-file links.txt
+python -m outfit_scout.cli show trends --keyword "your keyword"
 ```
 
-Step 3 离线验证：
+Analyze local trends and style heat:
 
 ```powershell
-$env:PYTHONPATH = "src"
-python scripts\verify_step3.py
-```
-
-Step 2 真实非登录采集验证：
-
-```powershell
-$env:PYTHONPATH = "src"
-python -m outfit_scout.cli collect --platform xhs --keyword "小个子穿搭" --limit 20
-python -m outfit_scout.cli show trends --keyword "小个子穿搭"
-```
-
-Step 3 本地分析验证：
-
-```powershell
-$env:PYTHONPATH = "src"
 python -m outfit_scout.cli analyze --days 7
 python -m outfit_scout.cli styles stats --days 7
 ```
 
-如果小红书非登录页没有暴露必要字段，命令会输出明确原因，并且不会保存伪造数据。
+Generate content drafts:
 
-如果非登录搜索提示需要登录，可以先用人工复制笔记链接的方式补录：
+```powershell
+python -m outfit_scout.cli generate --count 10
+```
+
+This writes:
+
+- `outputs/YYYY-MM-DD/daily-report.md`
+- `outputs/YYYY-MM-DD/board-briefs.md`
+
+Inspect and validate the local material library:
+
+```powershell
+python -m outfit_scout.cli materials check
+python -m outfit_scout.cli materials list --publishable-only
+```
+
+Match local products for a board:
+
+```powershell
+python -m outfit_scout.cli match-products --style "Clean fit" --scene "your scene" --budget 300
+```
+
+Render a board draft:
+
+```powershell
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png
+```
+
+`render-board` runs `materials check` first by default. It stops on material
+errors, allows non-publishable warnings, and excludes internal materials unless
+`--include-internal` is set.
+
+## Material Workflow
+
+The publishable material boundary is controlled by
+`data/product_library.csv`.
+
+Important rules:
+
+- `internal` and `unknown` rows are valid for reference, but not publishable by
+  default.
+- `usable`, `authorized`, `licensed`, and `own` rows can enter default matching.
+- Direct image imports are intentionally internal-only until promoted.
+- Do not use XHS/Taobao platform images as publishable material unless rights
+  are confirmed and reflected in the CSV.
+
+Add direct internal-reference images:
+
+```powershell
+python -m outfit_scout.cli materials add-internal-image --url "https://example.com/item.png" --name "Internal reference top" --category top --style-tags "Clean fit" --scene-tags "your scene"
+```
+
+Import a manually prepared shop hot-product CSV as internal reference:
+
+```powershell
+python -m outfit_scout.cli materials import-shop-internal --csv shop_hot_products.csv --shop-name "Example Shop" --style-tags "Clean fit" --scene-tags "your scene" --limit 20
+```
+
+Promote a row after confirming it is owned or authorized:
+
+```powershell
+python -m outfit_scout.cli materials promote --product-id demo-hair-clip --authorization-status own --notes "personal use"
+```
+
+## Verification
+
+Run the focused verification scripts:
 
 ```powershell
 $env:PYTHONPATH = "src"
-python -m outfit_scout.cli collect --platform xhs --keyword "小个子穿搭" --manual-url "https://www.xiaohongshu.com/explore/xxxx" --title "手动筛选的小个子穿搭"
-python -m outfit_scout.cli show trends --keyword "小个子穿搭"
+python scripts\verify_step4.py
+python scripts\verify_step5.py
+python scripts\verify_step6.py
+python scripts\verify_step7.py
+python scripts\verify_materials_check.py
+python scripts\verify_materials_list.py
+python scripts\verify_render_material_gate.py
+python scripts\verify_stage2_render.py
+python scripts\verify_stage2_png.py
 ```
 
-也可以批量补录，每行一个链接：
+Full offline verification set:
 
 ```powershell
-python -m outfit_scout.cli collect --platform xhs --keyword "小个子穿搭" --url-file links.txt
+$env:PYTHONPATH = "src"
+python scripts\verify_step2.py
+python scripts\verify_step3.py
+python scripts\verify_step4.py
+python scripts\verify_step5.py
+python scripts\verify_step6.py
+python scripts\verify_step7.py
+python scripts\verify_materials_check.py
+python scripts\verify_materials_list.py
+python scripts\verify_materials_internal_image.py
+python scripts\verify_materials_shop_import.py
+python scripts\verify_materials_promote.py
+python scripts\verify_render_material_gate.py
+python scripts\verify_stage2_render.py
+python scripts\verify_stage2_png.py
 ```
 
-如果已安装为本地包，也可以运行：
+## Local Files
 
-```powershell
-outfit-scout init
-outfit-scout styles list
-```
+Do not commit these unless intentionally sanitized or explicitly requested:
+
+- `data/trends.sqlite`
+- `links.txt`
+- `__pycache__/`
+- generated dated files under `outputs/`
+
+## Next Suggested Work
+
+The next useful loop is material library quality:
+
+- Replace demo rows with real self-owned or authorized product materials.
+- Fill out price, category, style tags, scene tags, color, source, and notes.
+- Run `materials check` before `render-board`.
+- Keep the app CLI-only until the data and rendering workflow is stable.
