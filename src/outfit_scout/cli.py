@@ -7,10 +7,26 @@ from pathlib import Path
 from outfit_scout.analyzers.trend_analyzer import analyze_trends, build_style_stats
 from outfit_scout.collectors.xhs_collector import collect_xhs_keyword, collect_xhs_manual_urls
 from outfit_scout.config import DEFAULT_CONFIG_DIR, ensure_default_project_files
+from outfit_scout.generators.topic_generator import generate_topics, write_board_briefs, write_daily_report
+from outfit_scout.products import (
+    REQUIRED_CATEGORIES,
+    VALID_AUTH_STATUSES,
+    Product,
+    add_internal_image_material,
+    import_internal_shop_hot_materials,
+    load_product_library,
+    match_products,
+    promote_material,
+    validate_product_library,
+)
+from outfit_scout.renderers.board_png_renderer import render_board_png
+from outfit_scout.renderers.board_svg_renderer import render_board_html, render_board_svg
 from outfit_scout.storage import list_recent_trends, list_trends, save_trends
 from outfit_scout.styles import load_style_library
 
 DEFAULT_DB_PATH = Path("data/trends.sqlite")
+DEFAULT_OUTPUT_DIR = Path("outputs")
+DEFAULT_PRODUCT_LIBRARY_PATH = Path("data/product_library.csv")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,6 +55,149 @@ def build_parser() -> argparse.ArgumentParser:
     analyze_parser.add_argument("--db", default=str(DEFAULT_DB_PATH), help="SQLite database path.")
     analyze_parser.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help="Config directory path.")
     analyze_parser.set_defaults(func=handle_analyze)
+
+    generate_parser = subparsers.add_parser("generate", help="Generate candidate outfit topics.")
+    generate_parser.add_argument("--count", type=int, default=10, help="Number of candidate topics to generate.")
+    generate_parser.add_argument("--days", type=int, default=7, help="Lookback window in days.")
+    generate_parser.add_argument("--db", default=str(DEFAULT_DB_PATH), help="SQLite database path.")
+    generate_parser.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help="Config directory path.")
+    generate_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
+    generate_parser.set_defaults(func=handle_generate)
+
+    match_parser = subparsers.add_parser("match-products", help="Match local product materials for a board brief.")
+    match_parser.add_argument("--style", required=True, help="Style name or tag, such as Clean fit.")
+    match_parser.add_argument("--scene", required=True, help="Scene tag, such as 通勤.")
+    match_parser.add_argument("--budget", type=int, help="Optional total budget hint in CNY.")
+    match_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    match_parser.add_argument(
+        "--include-internal",
+        action="store_true",
+        help="Include internal-reference materials that are not publishable.",
+    )
+    match_parser.add_argument("--limit", type=int, default=3, help="Maximum products per category.")
+    match_parser.set_defaults(func=handle_match_products)
+
+    materials_parser = subparsers.add_parser("materials", help="Check and maintain local product materials.")
+    materials_subparsers = materials_parser.add_subparsers(dest="materials_command", required=True)
+    check_parser = materials_subparsers.add_parser("check", help="Validate product library readiness.")
+    check_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    check_parser.add_argument("--root", default=".", help="Project root for resolving relative image paths.")
+    check_parser.set_defaults(func=handle_materials_check)
+    list_materials_parser = materials_subparsers.add_parser("list", help="List product library rows.")
+    list_materials_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    list_materials_parser.add_argument("--category", choices=REQUIRED_CATEGORIES, help="Filter by product category.")
+    list_materials_parser.add_argument(
+        "--authorization-status",
+        choices=sorted(VALID_AUTH_STATUSES),
+        help="Filter by authorization status.",
+    )
+    list_materials_parser.add_argument(
+        "--publishable-only",
+        action="store_true",
+        help="Only show materials that can be used in publishable boards.",
+    )
+    list_materials_parser.add_argument("--limit", type=int, default=50, help="Maximum rows to show.")
+    list_materials_parser.set_defaults(func=handle_materials_list)
+    add_internal_parser = materials_subparsers.add_parser(
+        "add-internal-image",
+        help="Download a direct image URL into the internal-reference material library.",
+    )
+    add_internal_parser.add_argument("--url", action="append", default=[], help="Direct image URL to download.")
+    add_internal_parser.add_argument("--url-file", help="Text file with one direct image URL per line.")
+    add_internal_parser.add_argument("--name", required=True, help="Material name. Multiple URLs get numeric suffixes.")
+    add_internal_parser.add_argument("--category", required=True, choices=REQUIRED_CATEGORIES, help="Product category.")
+    add_internal_parser.add_argument("--style-tags", required=True, help="Pipe-separated style tags.")
+    add_internal_parser.add_argument("--scene-tags", required=True, help="Pipe-separated scene tags.")
+    add_internal_parser.add_argument("--colors", default="", help="Optional pipe-separated color tags.")
+    add_internal_parser.add_argument("--price", type=int, help="Optional price hint.")
+    add_internal_parser.add_argument("--product-id", help="Optional product id. Multiple URLs get numeric suffixes.")
+    add_internal_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    add_internal_parser.add_argument(
+        "--material-dir",
+        default="data/materials/internal",
+        help="Directory for downloaded internal-reference images.",
+    )
+    add_internal_parser.set_defaults(func=handle_materials_add_internal_image)
+    import_shop_parser = materials_subparsers.add_parser(
+        "import-shop-internal",
+        help="Import a manually prepared shop hot-product CSV as internal-reference materials.",
+    )
+    import_shop_parser.add_argument("--csv", required=True, help="CSV with product_name, image_url, and category columns.")
+    import_shop_parser.add_argument("--shop-name", required=True, help="Shop name for source notes and product IDs.")
+    import_shop_parser.add_argument("--style-tags", required=True, help="Default pipe-separated style tags.")
+    import_shop_parser.add_argument("--scene-tags", required=True, help="Default pipe-separated scene tags.")
+    import_shop_parser.add_argument("--limit", type=int, help="Maximum hot products to import after rank/hot sorting.")
+    import_shop_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    import_shop_parser.add_argument(
+        "--material-dir",
+        default="data/materials/internal",
+        help="Directory for downloaded internal-reference images.",
+    )
+    import_shop_parser.set_defaults(func=handle_materials_import_shop_internal)
+    promote_parser = materials_subparsers.add_parser(
+        "promote",
+        help="Mark an existing material as usable for personal/publishable rendering.",
+    )
+    promote_parser.add_argument("--product-id", required=True, help="Product ID to update.")
+    promote_parser.add_argument(
+        "--authorization-status",
+        required=True,
+        choices=["authorized", "licensed", "own", "usable"],
+        help="New publishable status.",
+    )
+    promote_parser.add_argument("--image-path", help="Optional replacement local image path.")
+    promote_parser.add_argument("--source", help="Optional replacement source note or URL.")
+    promote_parser.add_argument("--notes", help="Optional note appended to the material row.")
+    promote_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    promote_parser.set_defaults(func=handle_materials_promote)
+
+    render_parser = subparsers.add_parser("render-board", help="Render a local board draft from product matches.")
+    render_parser.add_argument("--style", required=True, help="Style name or tag, such as Clean fit.")
+    render_parser.add_argument("--scene", required=True, help="Scene tag, such as 通勤.")
+    render_parser.add_argument("--budget", type=int, help="Optional total budget hint in CNY.")
+    render_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    render_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
+    render_parser.add_argument("--include-internal", action="store_true", help="Include internal-reference materials.")
+    render_parser.add_argument(
+        "--skip-material-check",
+        action="store_true",
+        help="Skip pre-render material validation. Use only for quick local experiments.",
+    )
+    render_parser.add_argument(
+        "--format",
+        choices=["svg", "html", "png", "all"],
+        default="all",
+        help="Draft output format. PNG uses a local headless browser when available.",
+    )
+    render_parser.set_defaults(func=handle_render_board)
 
     show_parser = subparsers.add_parser("show", help="Show local data.")
     show_subparsers = show_parser.add_subparsers(dest="show_command", required=True)
@@ -105,6 +264,20 @@ def _load_manual_urls(manual_urls: list[str], url_file: str | None) -> list[str]
     return urls
 
 
+def _load_plain_urls(urls: list[str], url_file: str | None) -> list[str]:
+    loaded = [url.strip() for url in urls if url.strip()]
+    if url_file:
+        for line in Path(url_file).read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                loaded.append(stripped)
+    return loaded
+
+
+def _split_cli_tags(value: str) -> list[str]:
+    return [item.strip() for item in value.split("|") if item.strip()]
+
+
 def handle_analyze(args: argparse.Namespace) -> int:
     records = list_recent_trends(Path(args.db), days=args.days)
     if not records:
@@ -124,6 +297,227 @@ def handle_analyze(args: argparse.Namespace) -> int:
         print(f"   terms: {terms}")
         print(f"   metrics: {_format_metrics(record.likes, record.favorites, record.comments)} ({metrics_note})")
         print(f"   url: {record.url}")
+    return 0
+
+
+def handle_generate(args: argparse.Namespace) -> int:
+    if args.count <= 0:
+        raise ValueError("--count must be greater than 0")
+
+    records = list_recent_trends(Path(args.db), days=args.days)
+    if not records:
+        print(f"No trend records found in the last {args.days} days.")
+        print("Run collect first, or use manual URLs when non-login search has no parseable results.")
+        return 0
+
+    library = load_style_library(Path(args.config_dir) / "style_library.yaml")
+    topics = generate_topics(analyze_trends(records, library), library, count=args.count)
+    report_path = write_daily_report(topics, Path(args.output_dir))
+    brief_path = write_board_briefs(topics, Path(args.output_dir))
+    print(f"Generated {len(topics)} candidate topics")
+    print(f"Report: {report_path}")
+    print(f"Board briefs: {brief_path}")
+    return 0
+
+
+def handle_match_products(args: argparse.Namespace) -> int:
+    if args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+    products = load_product_library(Path(args.product_library))
+    matches = match_products(
+        products,
+        style=args.style,
+        scene=args.scene,
+        budget=args.budget,
+        include_internal=args.include_internal,
+        limit_per_category=args.limit,
+    )
+
+    print(f"Matched products for style={args.style}, scene={args.scene}, budget={args.budget or 'N/A'}")
+    print(f"Product library: {args.product_library}")
+    for category in REQUIRED_CATEGORIES:
+        category_matches = matches.get(category, [])
+        print(f"\n[{category}]")
+        if not category_matches:
+            print("  No matches")
+            continue
+        for match in category_matches:
+            product = match.product
+            price = product.price if product.price is not None else "N/A"
+            publishable = "yes" if product.publishable else "internal only"
+            print(f"  - {product.name} | price={price} | auth={product.authorization_status} | publishable={publishable}")
+            print(f"    image: {product.image_path}")
+            print(f"    score={match.score} | reasons: {', '.join(match.reasons)}")
+    return 0
+
+
+def handle_materials_check(args: argparse.Namespace) -> int:
+    report = validate_product_library(Path(args.product_library), project_root=Path(args.root))
+    print(f"Material check: {args.product_library}")
+    print(f"Rows: {report.total_rows} | publishable rows: {report.publishable_rows}")
+    print(f"Summary: OK={report.ok_count} WARN={report.warn_count} ERROR={report.error_count}")
+    for issue in report.issues:
+        print(f"[{issue.level}] {issue.product_id} | {issue.field} | {issue.message}")
+    if report.has_errors:
+        print("Result: material library needs fixes before publishable rendering.")
+        return 1
+    print("Result: material library passed required checks.")
+    return 0
+
+
+def handle_materials_list(args: argparse.Namespace) -> int:
+    if args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+
+    products = load_product_library(Path(args.product_library))
+    filtered = _filter_materials(
+        products,
+        category=args.category,
+        authorization_status=args.authorization_status,
+        publishable_only=args.publishable_only,
+    )
+    shown = filtered[: args.limit]
+    print(f"Product materials: {args.product_library}")
+    print(f"Rows shown: {len(shown)} of {len(filtered)} filtered / {len(products)} total")
+    print(f"Category counts: {_format_counts(_count_by(products, 'category'), REQUIRED_CATEGORIES)}")
+    print(f"Authorization counts: {_format_counts(_count_by(products, 'authorization_status'), sorted(VALID_AUTH_STATUSES))}")
+    if not shown:
+        print("No materials matched the filters.")
+        return 0
+
+    for product in shown:
+        price = product.price if product.price is not None else "N/A"
+        publishable = "yes" if product.publishable else "internal only"
+        styles = ", ".join(product.style_tags) or "N/A"
+        scenes = ", ".join(product.scene_tags) or "N/A"
+        print(f"- {product.product_id} | {product.category} | price={price} | auth={product.authorization_status} | publishable={publishable}")
+        print(f"  name: {product.name}")
+        print(f"  image: {product.image_path}")
+        print(f"  tags: styles={styles} | scenes={scenes}")
+    return 0
+
+
+def handle_materials_add_internal_image(args: argparse.Namespace) -> int:
+    urls = _load_plain_urls(args.url, args.url_file)
+    if not urls:
+        raise ValueError("Provide at least one --url or --url-file entry")
+
+    style_tags = _split_cli_tags(args.style_tags)
+    scene_tags = _split_cli_tags(args.scene_tags)
+    colors = _split_cli_tags(args.colors)
+    added = []
+    for index, url in enumerate(urls, start=1):
+        name = args.name if len(urls) == 1 else f"{args.name} {index}"
+        product_id = args.product_id if len(urls) == 1 else f"{args.product_id}-{index}" if args.product_id else None
+        material = add_internal_image_material(
+            Path(args.product_library),
+            image_url=url,
+            name=name,
+            category=args.category,
+            style_tags=style_tags,
+            scene_tags=scene_tags,
+            price=args.price,
+            colors=colors,
+            product_id=product_id,
+            material_dir=Path(args.material_dir),
+            project_root=Path.cwd(),
+        )
+        added.append(material)
+
+    print(f"Added {len(added)} internal-reference materials")
+    print("Authorization: internal only. These rows are excluded from publishable matching by default.")
+    for material in added:
+        product = material.product
+        print(f"- {product.product_id} | {product.category} | bytes={material.image_bytes}")
+        print(f"  image: {product.image_path}")
+        print(f"  source: {product.source}")
+    return 0
+
+
+def handle_materials_import_shop_internal(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+    result = import_internal_shop_hot_materials(
+        product_library_path=Path(args.product_library),
+        csv_path=Path(args.csv),
+        shop_name=args.shop_name,
+        default_style_tags=_split_cli_tags(args.style_tags),
+        default_scene_tags=_split_cli_tags(args.scene_tags),
+        limit=args.limit,
+        material_dir=Path(args.material_dir),
+        project_root=Path.cwd(),
+    )
+    print(f"Imported {len(result.imported)} internal-reference shop materials")
+    print("Authorization: internal only. These rows are excluded from publishable matching by default.")
+    for material in result.imported:
+        product = material.product
+        print(f"- {product.product_id} | {product.category} | bytes={material.image_bytes}")
+        print(f"  name: {product.name}")
+        print(f"  image: {product.image_path}")
+        print(f"  source: {product.source}")
+    if result.skipped:
+        print("Skipped rows:")
+        for skipped in result.skipped:
+            print(f"- {skipped}")
+    return 0
+
+
+def handle_materials_promote(args: argparse.Namespace) -> int:
+    product = promote_material(
+        product_library_path=Path(args.product_library),
+        product_id=args.product_id,
+        authorization_status=args.authorization_status,
+        image_path=args.image_path,
+        source=args.source,
+        notes=args.notes,
+        project_root=Path.cwd(),
+    )
+    print(f"Promoted material: {product.product_id}")
+    print(f"Authorization: {product.authorization_status}")
+    print(f"Publishable matching: {'yes' if product.publishable else 'no'}")
+    print(f"Image: {product.image_path}")
+    print(f"Source: {product.source}")
+    if product.notes:
+        print(f"Notes: {product.notes}")
+    return 0
+
+
+def handle_render_board(args: argparse.Namespace) -> int:
+    if not args.skip_material_check:
+        gate_exit = _run_render_material_gate(Path(args.product_library), Path.cwd(), args.include_internal)
+        if gate_exit != 0:
+            return gate_exit
+
+    products = load_product_library(Path(args.product_library))
+    matches = match_products(
+        products,
+        style=args.style,
+        scene=args.scene,
+        budget=args.budget,
+        include_internal=args.include_internal,
+        limit_per_category=1,
+    )
+    missing_categories = [category for category in REQUIRED_CATEGORIES if not matches.get(category)]
+    if missing_categories:
+        print(f"[WARN] Render has no matched products for categories: {', '.join(missing_categories)}")
+    rendered_boards = []
+    svg_board = None
+    if args.format in {"svg", "png", "all"}:
+        svg_board = render_board_svg(matches, args.style, args.scene, args.budget, Path(args.output_dir))
+        if args.format in {"svg", "all"}:
+            rendered_boards.append(svg_board)
+    if args.format in {"html", "all"}:
+        rendered_boards.append(render_board_html(matches, args.style, args.scene, args.budget, Path(args.output_dir)))
+    if args.format in {"png", "all"} and svg_board is not None:
+        png = render_board_png(matches, args.style, args.scene, args.budget, Path(args.output_dir))
+        print(f"Board PNG: {png.path}")
+        print("PNG renderer: Windows System.Drawing")
+
+    product_count = (svg_board.product_count if svg_board else rendered_boards[0].product_count) if rendered_boards or svg_board else 0
+    print(f"Rendered board draft with {product_count} matched products")
+    for rendered in rendered_boards:
+        print(f"Board {rendered.format.upper()}: {rendered.path}")
+    print("SVG/HTML remain available for editing and future Playwright export; PNG currently uses Windows System.Drawing.")
     return 0
 
 
@@ -177,12 +571,71 @@ def handle_show_trends(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_render_material_gate(product_library: Path, project_root: Path, include_internal: bool) -> int:
+    report = validate_product_library(product_library, project_root=project_root)
+    print(
+        f"Material gate: rows={report.total_rows}, "
+        f"publishable={report.publishable_rows}, WARN={report.warn_count}, ERROR={report.error_count}"
+    )
+    for issue in report.issues:
+        if issue.level == "ERROR":
+            print(f"[ERROR] {issue.product_id} | {issue.field} | {issue.message}")
+    if report.has_errors:
+        print("Render stopped: fix material ERROR issues or rerun with --skip-material-check for a local experiment.")
+        return 1
+    if include_internal:
+        print("[WARN] --include-internal is enabled; internal-reference materials may appear in this draft.")
+    elif report.warn_count:
+        print("[WARN] Non-publishable/internal material warnings exist, but default render excludes them.")
+    return 0
+
+
 def _format_metrics(likes: int | None, favorites: int | None, comments: int | None) -> str:
     return (
         f"likes={likes if likes is not None else 'N/A'}, "
         f"favorites={favorites if favorites is not None else 'N/A'}, "
         f"comments={comments if comments is not None else 'N/A'}"
     )
+
+
+def _filter_materials(
+    products: list[Product],
+    category: str | None,
+    authorization_status: str | None,
+    publishable_only: bool,
+) -> list[Product]:
+    filtered = []
+    for product in products:
+        if category and product.category != category:
+            continue
+        if authorization_status and product.authorization_status.lower() != authorization_status:
+            continue
+        if publishable_only and not product.publishable:
+            continue
+        filtered.append(product)
+    return filtered
+
+
+def _count_by(products: list[Product], field: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for product in products:
+        value = getattr(product, field)
+        if isinstance(value, str):
+            value = value.lower()
+        counts[str(value)] = counts.get(str(value), 0) + 1
+    return counts
+
+
+def _format_counts(counts: dict[str, int], preferred_order: list[str]) -> str:
+    parts = []
+    seen = set()
+    for key in preferred_order:
+        normalized = key.lower()
+        parts.append(f"{normalized}={counts.get(normalized, 0)}")
+        seen.add(normalized)
+    for key in sorted(set(counts) - seen):
+        parts.append(f"{key}={counts[key]}")
+    return ", ".join(parts)
 
 
 def main(argv: list[str] | None = None) -> int:

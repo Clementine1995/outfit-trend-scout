@@ -16,6 +16,75 @@
   - Added `styles stats --days 7`.
   - Added scoring with missing-metric awareness.
   - Tightened style matching to style names and aliases to avoid noisy matches.
+- External Skill/prompt research for later Codex Skill packaging.
+  - No mature ready-to-use XHS outfit copywriting Codex Skill was found.
+  - Use `anthropics/skills` as a structural reference for future `SKILL.md`, `references/`, and `scripts/`.
+  - Use `f/awesome-chatgpt-prompts` / `prompts.chat` only as prompt organization reference, not as direct copywriting content.
+  - Avoid leaked-prompt repositories for compliance and provenance reasons.
+- Step 4: rule-based candidate topic generation.
+  - Added `generate --count 10`.
+  - Uses analyzed local trends and matched styles.
+  - Outputs `outputs/YYYY-MM-DD/daily-report.md`.
+  - Each topic includes title, style, target audience, scene, budget hint, reason, Taobao search keywords, and source trend.
+- Step 5 first pass: rule-based titles, hashtags, and short copy.
+  - Extended generated daily report with 3 title options, hashtag suggestions, and 2 short-copy options per topic.
+  - Kept copy generation local/rule-based; no OpenAI API yet.
+  - Copy follows early low-AI-flavor rules: concrete scene, concrete items, short paragraphs, no overused hard-sell openings.
+- Step 6: board brief generation.
+  - Extended `generate --count 10` to also output `outputs/YYYY-MM-DD/board-briefs.md`.
+  - Each brief includes canvas ratio, visual style, cover text, item slots, layout notes, bottom keywords, and budget note.
+  - Briefs keep the first visual direction as Taobao-list-style white background and repeat素材合规边界.
+- Step 7: local product material library and matching.
+  - Added `data/product_library.csv` template via `init`.
+  - Added `match-products --style "Clean fit" --scene "通勤" --budget 300`.
+  - Matches local products by style tags, scene tags, budget, category, and authorization status.
+  - Excludes internal-reference materials by default; `--include-internal` is explicit.
+- Second-stage render prototype, dependency-light version.
+  - Local environment has no Pillow/CairoSVG/ReportLab installed, and project currently has no runtime dependencies.
+  - Added `render-board --style "Clean fit" --scene "通勤" --budget 300`.
+  - Outputs `outputs/YYYY-MM-DD/board-<style>-<scene>.svg` and `.html` as 4:5 white-background board drafts by default.
+  - SVG is kept as editable/intermediate output; HTML is kept for future Playwright screenshot-to-PNG export.
+  - Pillow remains the planned pure-Python PNG path once a renderer dependency is added.
+  - Drafts use product matches, placeholders, layout text, and compliance notes.
+- PNG export first pass.
+  - `render-board` now supports `--format png` and default `--format all` includes PNG.
+  - PNG export uses Windows `System.Drawing` through PowerShell, keeping the project Python dependency-free for now.
+  - Browser screenshot exporter code is kept as a future SVG/HTML-to-PNG path, but not used by default because local Edge headless GPU failed in the current sandbox.
+  - Pillow remains the future pure-Python renderer path if we decide to add dependencies.
+- Local image-aware rendering.
+  - `init` now creates demo product PNGs under `data/materials/` so offline rendering can be tested without Taobao/XHS assets.
+  - SVG/HTML outputs use local `<image>` references when `image_path` exists.
+  - PNG output loads existing local images and scales them into product slots; missing images still fall back to placeholders.
+  - Taobao/XHS images are still not treated as publishable素材 unless authorization is confirmed in `product_library.csv`.
+
+- Material library hardening.
+  - Added `materials check` to validate `data/product_library.csv` before publishable rendering.
+  - Checks required columns, image file existence, allowed categories, allowed authorization statuses, numeric prices, non-empty style and scene tags, and duplicate product IDs.
+  - Keeps `internal` and `unknown` as valid non-publishable statuses, reported as WARN and excluded from publishable matching by default.
+  - Output is grouped by `OK` / `WARN` / `ERROR`; the command exits non-zero when ERROR issues are present.
+- Material library listing.
+  - Added `materials list` to inspect local product rows without editing the CSV.
+  - Supports category, authorization status, publishable-only, and limit filters.
+  - Shows category and authorization counts plus each material's image path, tags, price, and publishable boundary.
+- Internal-reference image intake.
+  - Added `materials add-internal-image` for manually provided direct image URLs.
+  - Downloads only explicit http/https image URLs, with no Taobao page crawling, login reuse, or platform bypass.
+  - Saves files under `data/materials/internal/` and appends rows to `data/product_library.csv`.
+  - New rows are always `authorization_status=internal`, documented as internal reference only, and excluded from publishable matching by default.
+- Shop hot-product internal import.
+  - Added `materials import-shop-internal` for manually prepared or authorized shop hot-product CSV files.
+  - Required CSV fields are `product_name`, `image_url`, and `category`; optional fields include `rank`, `hot_score`, `sales`, `product_url`, `price`, `style_tags`, `scene_tags`, and `colors`.
+  - Sorts by rank first or hot score/sales when rank is absent, then downloads selected direct image URLs.
+  - Imported shop rows are always internal reference materials and do not enter publishable matching unless `--include-internal` is explicit.
+- Material promotion for personal workflow.
+  - Added `materials promote` to update an existing product row from internal reference to `usable`, `authorized`, `licensed`, or `own`.
+  - Supports optional replacement `image_path`, source text, and notes.
+  - Kept evidence fields optional for the current personal-use workflow; publishable status now controls default matching and rendering inclusion.
+- Render material gate.
+  - `render-board` now runs material validation before rendering by default.
+  - Rendering stops on material ERROR issues and prints the failed fields.
+  - Non-publishable/internal WARN issues are allowed in default mode because default matching excludes them.
+  - `--include-internal` prints an explicit warning, and `--skip-material-check` remains available for quick local experiments.
 
 ### Current Commands
 
@@ -26,6 +95,16 @@ python -m outfit_scout.cli collect --platform xhs --keyword "小个子穿搭" --
 python -m outfit_scout.cli show trends --keyword "小个子穿搭"
 python -m outfit_scout.cli analyze --days 7
 python -m outfit_scout.cli styles stats --days 7
+python -m outfit_scout.cli generate --count 10
+python -m outfit_scout.cli materials check
+python -m outfit_scout.cli materials list --publishable-only
+python -m outfit_scout.cli materials add-internal-image --url "https://example.com/item.png" --name "Internal reference top" --category top --style-tags "Clean fit" --scene-tags "通勤"
+python -m outfit_scout.cli materials import-shop-internal --csv shop_hot_products.csv --shop-name "Example Taobao Shop" --style-tags "Clean fit" --scene-tags "通勤" --limit 20
+python -m outfit_scout.cli materials promote --product-id demo-hair-clip --authorization-status own --notes "personal use"
+python -m outfit_scout.cli match-products --style "Clean fit" --scene "通勤" --budget 300
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "通勤" --budget 300
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "通勤" --budget 300 --skip-material-check
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "通勤" --budget 300 --format png
 ```
 
 ### Verification
@@ -34,6 +113,18 @@ python -m outfit_scout.cli styles stats --days 7
 $env:PYTHONPATH = "src"
 python scripts\verify_step2.py
 python scripts\verify_step3.py
+python scripts\verify_step4.py
+python scripts\verify_step5.py
+python scripts\verify_step6.py
+python scripts\verify_step7.py
+python scripts\verify_materials_check.py
+python scripts\verify_materials_list.py
+python scripts\verify_materials_internal_image.py
+python scripts\verify_materials_shop_import.py
+python scripts\verify_materials_promote.py
+python scripts\verify_render_material_gate.py
+python scripts\verify_stage2_render.py
+python scripts\verify_stage2_png.py
 ```
 
 Expected outputs:
@@ -41,6 +132,18 @@ Expected outputs:
 ```text
 Step 2 offline verification passed: parser, sqlite save, dedupe, query
 Step 3 offline verification passed: scoring, style matching, style stats
+Step 4 offline verification passed: topic generation, markdown daily report
+Step 5 draft-copy verification passed: title variants, hashtags, short copy
+Step 6 offline verification passed: board brief generation, markdown export
+Step 7 offline verification passed: product library template, product matching
+Materials check verification passed: readiness warnings and validation errors
+Materials list verification passed: inventory listing and filters
+Materials internal image verification passed: download, CSV append, and internal-only boundary
+Materials shop import verification passed: hot CSV import and internal-only boundary
+Materials promote verification passed: internal reference promoted into default matching
+Render material gate verification passed: pre-render checks, blocking, and skip override
+Stage 2 render verification passed: SVG and HTML board draft export
+Stage 2 PNG verification passed: Windows System.Drawing export
 ```
 
 ### Local Data Notes
@@ -60,12 +163,11 @@ Step 3 offline verification passed: scoring, style matching, style stats
 
 ### Next Step
 
-Step 4: generate 5-10 candidate topics from analyzed local trends.
+Second stage next: material library quality loop.
 
 Suggested scope:
 
-- Add `generate --count 10`.
-- Use analyzed trends and matched styles.
-- Output `outputs/YYYY-MM-DD/daily-report.md`.
-- Each topic should include title, style, target audience, scene, budget hint, reason, and Taobao search keywords.
-- Keep generation rule-based first; no OpenAI API yet.
+- Add more real user-owned or authorized product rows to `data/product_library.csv`.
+- Run `materials check` before `render-board`.
+- Consider a future `materials import` command after the CSV workflow is stable.
+- Keep all paths available: Windows System.Drawing for dependency-light PNG now, SVG/HTML/browser screenshot for future Playwright export, Pillow for future pure Python PNG export.

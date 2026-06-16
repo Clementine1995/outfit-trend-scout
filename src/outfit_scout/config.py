@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import struct
+import zlib
 
 
 DEFAULT_CONFIG_DIR = Path("config")
@@ -30,6 +32,7 @@ def ensure_default_project_files(root: Path) -> list[InitResult]:
     default_files = {
         "config/keywords.yaml": DEFAULT_KEYWORDS,
         "config/style_library.yaml": DEFAULT_STYLE_LIBRARY,
+        "data/product_library.csv": DEFAULT_PRODUCT_LIBRARY,
     }
     for relative_file, content in default_files.items():
         path = root / relative_file
@@ -37,6 +40,14 @@ def ensure_default_project_files(root: Path) -> list[InitResult]:
             results.append(InitResult(relative_file, "exists"))
             continue
         path.write_text(content, encoding="utf-8")
+        results.append(InitResult(relative_file, "created"))
+
+    for relative_file, color in DEFAULT_DEMO_MATERIALS.items():
+        path = root / relative_file
+        if path.exists():
+            results.append(InitResult(relative_file, "exists"))
+            continue
+        _write_demo_png(path, color)
         results.append(InitResult(relative_file, "created"))
 
     return results
@@ -65,6 +76,69 @@ keywords:
   - keyword: Clean fit穿搭
     category: style
 """
+
+
+DEFAULT_PRODUCT_LIBRARY = """product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes
+demo-clean-shirt,白色宽松衬衫,top,89,data/materials/demo-clean-shirt.png,manual-demo,usable,Clean fit|通勤穿搭,通勤|上课,白色,Demo row; replace with authorized product image
+demo-straight-pants,高腰直筒裤,bottom,99,data/materials/demo-straight-pants.png,manual-demo,usable,Clean fit|小个子显高,通勤|日常,黑色,Demo row; replace with authorized product image
+demo-loafers,厚底乐福鞋,shoes,79,data/materials/demo-loafers.png,manual-demo,usable,小个子显高|极简通勤,通勤|约会,黑色,Demo row; replace with authorized product image
+demo-tote-bag,简约托特包,bag,69,data/materials/demo-tote-bag.png,manual-demo,usable,Clean fit|知识分子风,通勤|上课,米白,Demo row; replace with authorized product image
+demo-hair-clip,银色发夹,accessory,19,data/materials/demo-hair-clip.png,manual-demo,internal,Clean fit|基础配色,日常|约会,银色,Internal reference only
+"""
+
+
+DEFAULT_DEMO_MATERIALS = {
+    "data/materials/demo-clean-shirt.png": (238, 238, 230, 255),
+    "data/materials/demo-straight-pants.png": (38, 42, 44, 255),
+    "data/materials/demo-loafers.png": (31, 29, 27, 255),
+    "data/materials/demo-tote-bag.png": (222, 214, 196, 255),
+    "data/materials/demo-hair-clip.png": (184, 187, 185, 255),
+}
+
+
+def _write_demo_png(path: Path, color: tuple[int, int, int, int]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width = 420
+    height = 420
+    pixels = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            alpha = 0 if _transparent_corner(x, y, width, height) else color[3]
+            shade = _shade(x, y, width, height)
+            row.extend(
+                [
+                    min(255, int(color[0] * shade)),
+                    min(255, int(color[1] * shade)),
+                    min(255, int(color[2] * shade)),
+                    alpha,
+                ]
+            )
+        pixels.append(bytes(row))
+    raw = b"".join(pixels)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(raw, level=9))
+        + _png_chunk(b"IEND", b"")
+    )
+    path.write_bytes(png)
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", zlib.crc32(chunk_type + data) & 0xFFFFFFFF)
+
+
+def _transparent_corner(x: int, y: int, width: int, height: int) -> bool:
+    margin = 56
+    return x < margin or x > width - margin or y < margin or y > height - margin
+
+
+def _shade(x: int, y: int, width: int, height: int) -> float:
+    center_x = width / 2
+    center_y = height / 2
+    distance = ((x - center_x) ** 2 + (y - center_y) ** 2) ** 0.5
+    return max(0.72, 1.08 - distance / 760)
 
 
 DEFAULT_STYLE_LIBRARY = """# Initial outfit style library. Keep this file local and editable.

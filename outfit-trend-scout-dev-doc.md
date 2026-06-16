@@ -449,7 +449,9 @@ created_at            采集时间
 初步调研结论：
 
 - 目前没有发现高 star 且专门适配“小红书穿搭文案”的 Codex Skill。
+- `anthropics/skills` 适合作为 Skill 目录结构参考，重点参考 `SKILL.md`、`references/`、`scripts/` 的组织方式，不直接复用业务内容。
 - 可参考高 star 通用 prompt 库，例如 `f/prompts.chat`，但不能直接当成穿搭号文案方案。
+- 不使用 leaked prompts 类仓库作为参考来源，避免来源和合规风险。
 - 如果后续创建文案 Skill，先放在本项目内，作为 `skills/outfit-trend-scout/` 的一部分。
 - 文案 Skill 的重点不是“华丽”，而是自然、具体、像真人、低硬广感。
 
