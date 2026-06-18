@@ -225,13 +225,12 @@ Do not commit these unless intentionally sanitized or explicitly requested:
 
 ## Next Suggested Work
 
-The next useful loop is material library quality:
+See `NEXT_STEPS.md` for the current continuation checklist.
 
+Top priorities:
+
+- Add explicit multi-template rendering with `--template`.
+- Rebuild good online template references as original local templates.
 - Replace demo rows with real self-owned or authorized product materials.
-- Use `materials add-local-image --replace-product-id demo-...` for the
-  smoothest replacement path.
-- Fill out price, category, style tags, scene tags, color, source, and notes.
-- Run `materials check` before `render-board`.
-- Add a multi-template render system. Good online template images can be used
-  as internal-only layout references, then rebuilt as original local templates.
+- Improve product-image placement and missing-material guidance.
 - Keep the app CLI-only until the data and rendering workflow is stable.

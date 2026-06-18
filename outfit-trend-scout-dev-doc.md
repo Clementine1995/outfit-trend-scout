@@ -270,12 +270,15 @@ Stage 2 PNG verification passed: Windows System.Drawing export
 
 ## 9. 下一步候选
 
+当前后续开发入口见 `NEXT_STEPS.md`。
+
 优先候选：
 
-1. 完善 README / DEVELOPMENT_LOG / 本文档的一致性，避免开发入口信息漂移。
-2. 增强真实素材替换流程，让用户更顺地把 demo 素材替换成自有、授权或内部参考素材。
-3. 提升渲染模板质量，在现有 CLI-only、SVG/HTML/PNG 输出基础上优化版式和商品图呈现。
-4. 后续再考虑封装为 Codex Skill，重点服务“每日选题”“去 AI 味文案”和“穿搭板 brief”。
+1. 多模板渲染系统：支持 `render-board --template ...`。
+2. 模板参考图内化：从网上优秀模板图提取结构，重建为自己的本地模板。
+3. 真实素材替换：继续用 `materials add-local-image --replace-product-id demo-...` 替换 demo 行。
+4. 商品图呈现优化：优化不同品类的缩放、位置、占位和视觉层级。
+5. 后续再考虑封装 Codex Skill，重点服务“每日选题”“去 AI 味文案”和“穿搭板 brief”。
 
 后续渲染模板参考：
 

@@ -184,11 +184,12 @@ Stage 2 PNG verification passed: Windows System.Drawing export
 
 ### Next Step
 
-Second stage next: material library quality loop.
+See `NEXT_STEPS.md` for the detailed continuation checklist.
 
 Suggested scope:
 
-- Add more real user-owned or authorized product rows to `data/product_library.csv`.
-- Run `materials check` before `render-board`.
-- Consider a future `materials import` command after the CSV workflow is stable.
-- Keep all paths available: Windows System.Drawing for dependency-light PNG now, SVG/HTML/browser screenshot for future Playwright export, Pillow for future pure Python PNG export.
+- Add explicit multi-template rendering with `--template`.
+- Rebuild good online template references as original local templates.
+- Replace demo rows with real user-owned or authorized product rows.
+- Improve per-category product image placement and missing-material guidance.
+- Keep all render paths available: Windows System.Drawing for dependency-light PNG now, SVG/HTML/browser screenshot for future Playwright export, Pillow for future pure Python PNG export.
