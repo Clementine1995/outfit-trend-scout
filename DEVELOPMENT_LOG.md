@@ -71,6 +71,13 @@
   - Downloads only explicit http/https image URLs, with no Taobao page crawling, login reuse, or platform bypass.
   - Saves files under `data/materials/internal/` and appends rows to `data/product_library.csv`.
   - New rows are always `authorization_status=internal`, documented as internal reference only, and excluded from publishable matching by default.
+- Local image replacement workflow.
+  - Added `materials add-local-image` for copying a local image into the material library.
+  - Supports `--authorization-status internal/unknown/usable/authorized/licensed/own`.
+  - Supports `--replace-product-id demo-...` so demo rows can be replaced without hand-editing CSV.
+  - Omitted name/category/style/scene/price/color fields inherit from the replaced row.
+  - `materials check` now warns on demo rows so offline placeholders are not mistaken for real publishable materials.
+  - `match-products` labels demo placeholders and gives them a small score penalty so real materials win ties.
 - Shop hot-product internal import.
   - Added `materials import-shop-internal` for manually prepared or authorized shop hot-product CSV files.
   - Required CSV fields are `product_name`, `image_url`, and `category`; optional fields include `rank`, `hot_score`, `sales`, `product_url`, `price`, `style_tags`, `scene_tags`, and `colors`.
@@ -85,6 +92,16 @@
   - Rendering stops on material ERROR issues and prints the failed fields.
   - Non-publishable/internal WARN issues are allowed in default mode because default matching excludes them.
   - `--include-internal` prints an explicit warning, and `--skip-material-check` remains available for quick local experiments.
+- Render template quality pass.
+  - Updated SVG/HTML/PNG board layout from a simple card grid to a two-zone board.
+  - Left side now shows a full outfit preview assembled from local product images.
+  - Right side shows a vertical product breakdown with category, name, price, and material status.
+  - Demo rows are rendered as `demo待替换`, and missing categories remain visible as material gaps.
+  - Added `render-board --categories top,bottom` so each board can render only the outfit parts it needs.
+- Follow-up template direction.
+  - Plan a multi-template render system such as `list-basic`, `split-reference`, `two-piece`, and `full-outfit`.
+  - Good online template images may be used as internal-only layout references.
+  - Rebuild those references as original local templates rather than copying source images, people, products, watermarks, or brand visuals.
 
 ### Current Commands
 
@@ -99,6 +116,8 @@ python -m outfit_scout.cli generate --count 10
 python -m outfit_scout.cli materials check
 python -m outfit_scout.cli materials list --publishable-only
 python -m outfit_scout.cli materials add-internal-image --url "https://example.com/item.png" --name "Internal reference top" --category top --style-tags "Clean fit" --scene-tags "通勤"
+python -m outfit_scout.cli materials add-local-image --image data/materials/my-shirt.png --replace-product-id demo-clean-shirt --authorization-status own --source "self-owned" --notes "personal wardrobe photo"
+python -m outfit_scout.cli materials add-local-image --image data/materials/reference-shirt.jpg --name "Shop reference shirt" --category top --style-tags "Clean fit" --scene-tags "通勤" --authorization-status internal --notes "reference only"
 python -m outfit_scout.cli materials import-shop-internal --csv shop_hot_products.csv --shop-name "Example Taobao Shop" --style-tags "Clean fit" --scene-tags "通勤" --limit 20
 python -m outfit_scout.cli materials promote --product-id demo-hair-clip --authorization-status own --notes "personal use"
 python -m outfit_scout.cli match-products --style "Clean fit" --scene "通勤" --budget 300
@@ -120,6 +139,7 @@ python scripts\verify_step7.py
 python scripts\verify_materials_check.py
 python scripts\verify_materials_list.py
 python scripts\verify_materials_internal_image.py
+python scripts\verify_materials_local_image.py
 python scripts\verify_materials_shop_import.py
 python scripts\verify_materials_promote.py
 python scripts\verify_render_material_gate.py
@@ -139,6 +159,7 @@ Step 7 offline verification passed: product library template, product matching
 Materials check verification passed: readiness warnings and validation errors
 Materials list verification passed: inventory listing and filters
 Materials internal image verification passed: download, CSV append, and internal-only boundary
+Materials local image verification passed: replace demo, check, match, and render
 Materials shop import verification passed: hot CSV import and internal-only boundary
 Materials promote verification passed: internal reference promoted into default matching
 Render material gate verification passed: pre-render checks, blocking, and skip override

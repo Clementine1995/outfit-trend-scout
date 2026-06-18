@@ -32,7 +32,6 @@ def main_verify() -> int:
             )
             assert ok_exit == 0
             assert "Material gate:" in ok_output
-            assert "WARN=1" in ok_output
             assert "ERROR=0" in ok_output
             assert "default render excludes them" in ok_output
             assert "Board SVG:" in ok_output

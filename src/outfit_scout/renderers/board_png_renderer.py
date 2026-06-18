@@ -23,17 +23,20 @@ def render_board_png(
     budget: int | None,
     output_root: Path,
     report_date: date | None = None,
+    categories: list[str] | None = None,
 ) -> RenderedPng:
     report_date = report_date or date.today()
     output_dir = output_root / report_date.isoformat()
     output_dir.mkdir(parents=True, exist_ok=True)
     png_path = output_dir / f"board-{_ascii_slug(style)}-{_ascii_slug(scene)}.png"
-    selected = _select_products(matches)
+    selected_categories = categories or REQUIRED_CATEGORIES
+    selected = _select_products(matches, selected_categories)
     payload = {
         "style": style,
         "scene": scene,
         "budget": budget,
         "output": str(png_path.resolve()),
+        "categories": selected_categories,
         "products": [_match_to_payload(match) for match in selected],
     }
     renderer_output = _run_powershell_renderer(payload)
@@ -42,9 +45,9 @@ def render_board_png(
     return RenderedPng(path=png_path, product_count=len(selected))
 
 
-def _select_products(matches: dict[str, list[ProductMatch]]) -> list[ProductMatch]:
+def _select_products(matches: dict[str, list[ProductMatch]], categories: list[str]) -> list[ProductMatch]:
     selected = []
-    for category in REQUIRED_CATEGORIES:
+    for category in categories:
         category_matches = matches.get(category, [])
         if category_matches:
             selected.append(category_matches[0])
@@ -64,6 +67,7 @@ def _match_to_payload(match: ProductMatch) -> dict[str, object]:
         "resolved_image_path": str(image_path.resolve()),
         "image_exists": image_path.exists(),
         "publishable": product.publishable,
+        "demo": product.demo,
         "authorization_status": product.authorization_status,
     }
 
@@ -177,90 +181,122 @@ function DrawCenteredText([string]$text, [float]$x, [float]$y, [float]$w, [float
     $brush.Dispose()
 }
 
+function ClipText([string]$text, [int]$maxChars) {
+    if ($text.Length -le $maxChars) { return $text }
+    return $text.Substring(0, [Math]::Max(0, $maxChars - 1)) + "…"
+}
+
+function CategoryLabel([string]$category) {
+    switch ($category) {
+        "top" { return "上衣" }
+        "bottom" { return "下装" }
+        "shoes" { return "鞋" }
+        "bag" { return "包" }
+        "accessory" { return "配饰" }
+        default { return $category }
+    }
+}
+
+function DrawImageFit([string]$path, [int]$x, [int]$y, [int]$w, [int]$h, [string]$fallback) {
+    if ($path -and (Test-Path -LiteralPath $path)) {
+        $img = [System.Drawing.Image]::FromFile($path)
+        try {
+            $scale = [Math]::Min($w / $img.Width, $h / $img.Height)
+            $drawW = [int]($img.Width * $scale)
+            $drawH = [int]($img.Height * $scale)
+            $drawX = [int]($x + (($w - $drawW) / 2))
+            $drawY = [int]($y + (($h - $drawH) / 2))
+            $g.DrawImage($img, $drawX, $drawY, $drawW, $drawH)
+        }
+        finally {
+            $img.Dispose()
+        }
+    } else {
+        DrawCenteredText $fallback $x $y $w $h 18 "#817d72"
+    }
+}
+
 try {
-    FillRect 0 0 $width $height "#f4f2eb"
-    FillRect 48 48 984 1254 "#ffffff"
-    StrokeRect 48 48 984 1254 "#d8d5ca"
-    FillRect 80 80 920 118 "#f3f1ea"
+    FillRect 0 0 $width $height "#f5f4ef"
+    FillRect 42 42 996 1266 "#ffffff"
+    StrokeRect 42 42 996 1266 "#d8d3c6"
 
     $budgetText = if ($payload.budget) { "$($payload.budget)元内" } else { "预算待筛" }
-    DrawText "OUTFIT LIST" 104 100 22 "#8a4b2f" $true
-    DrawText "$budgetText $($payload.scene)$($payload.style)" 104 137 46 "#22211e" $true
-    FillRect 744 102 232 64 "#22211e"
-    DrawCenteredText "一套照着买的白底清单" 744 102 232 64 24 "#fffdf7" $true
-    DrawText "上衣 / 下装 / 鞋包 / 配饰，发布前人工确认价格和授权" 86 218 22 "#66645c"
+    $title = ClipText "$($payload.scene)$($payload.style)" 14
+    DrawText "OUTFIT BOARD" 74 76 22 "#6d6a62" $true
+    DrawText $title 74 116 58 "#20201d" $true
+    DrawText "$budgetText / 白底商品清单 / 发布前确认价格和授权" 76 188 25 "#69665f"
+    FillRect 796 86 204 76 "#20201d"
+    DrawCenteredText "一套照着买" 796 86 204 76 25 "#fffef8" $true
 
-    $slots = @(
-        @{x=80; y=282; w=430; h=390; fallback="上衣"},
-        @{x=570; y=282; w=430; h=390; fallback="下装"},
-        @{x=80; y=710; w=280; h=340; fallback="鞋"},
-        @{x=400; y=710; w=280; h=340; fallback="包"},
-        @{x=720; y=710; w=280; h=340; fallback="配饰"}
-    )
+    FillRect 70 260 574 842 "#fbfaf6"
+    StrokeRect 70 260 574 842 "#d8d3c6"
+    DrawText "完整搭配预览" 100 286 26 "#20201d" $true
+    DrawText "用本地商品图模拟上身组合，不使用平台图发布" 100 328 20 "#77736a"
 
-    for ($i = 0; $i -lt $slots.Count; $i++) {
-        $slot = $slots[$i]
-        $product = if ($i -lt $payload.products.Count) { $payload.products[$i] } else { $null }
-        $accent = if ($i -lt 2) { "#8a4b2f" } else { "#55624c" }
-        $x = [int]$slot.x
-        $y = [int]$slot.y
-        $w = [int]$slot.w
-        $h = [int]$slot.h
-        FillRect $x $y $w $h "#fbfaf7"
-        StrokeRect $x $y $w $h "#d9d5c8"
-        FillRect ($x + 18) ($y + 18) ($w - 36) ($h - 122) "#efeee8"
-        StrokeRect ($x + 18) ($y + 18) ($w - 36) ($h - 122) "#cbc7b9"
-        $accentBrush = Brush $accent
-        $g.FillEllipse($accentBrush, ($x + 25), ($y + 27), 50, 50)
-        $accentBrush.Dispose()
-        DrawCenteredText "$($i + 1)" ($x + 25) ($y + 27) 50 50 24 "#fffdf7" $true
+    $previewPlacements = @{
+        top = @{x=205; y=398; w=292; h=250; fallback="上衣待匹配"}
+        bottom = @{x=220; y=635; w=262; h=330; fallback="下装待匹配"}
+        shoes = @{x=148; y=940; w=178; h=110; fallback="鞋待匹配"}
+        bag = @{x=445; y=530; w=132; h=164; fallback="包待匹配"}
+        accessory = @{x=458; y=778; w=118; h=118; fallback="配饰待匹配"}
+    }
+    $linePen = Pen "#dfdbcf" 2
+    $linePen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash
+    $g.DrawLine($linePen, 357, 382, 357, 1050)
+    $linePen.Dispose()
+    $shadowBrush = Brush "#ebe7dc"
+    $g.FillEllipse($shadowBrush, 147, 1034, 420, 48)
+    $shadowBrush.Dispose()
 
-        if ($product) {
-            $name = [string]$product.name
-            $category = [string]$product.category
-            $price = if ($product.price) { "$($product.price)元" } else { "价格待填" }
-            $status = if ($product.publishable) { "可发布" } else { "仅内部参考" }
-            $imagePath = [string]$product.image_path
-            $resolvedImagePath = [string]$product.resolved_image_path
-            $imageExists = [bool]$product.image_exists
-        } else {
-            $name = "$($slot.fallback)待匹配"
-            $category = [string]$slot.fallback
-            $price = "价格待填"
-            $status = "待补素材"
-            $imagePath = "替换为本地商品图"
-            $resolvedImagePath = ""
-            $imageExists = $false
-        }
-
-        DrawText $category ($x + $w - 118) ($y + 34) 22 $accent $true
-        if ($imageExists -and (Test-Path -LiteralPath $resolvedImagePath)) {
-            $img = [System.Drawing.Image]::FromFile($resolvedImagePath)
-            try {
-                $boxX = $x + 34
-                $boxY = $y + 34
-                $boxW = $w - 68
-                $boxH = $h - 142
-                $scale = [Math]::Min($boxW / $img.Width, $boxH / $img.Height)
-                $drawW = [int]($img.Width * $scale)
-                $drawH = [int]($img.Height * $scale)
-                $drawX = [int]($boxX + (($boxW - $drawW) / 2))
-                $drawY = [int]($boxY + (($boxH - $drawH) / 2))
-                $g.DrawImage($img, $drawX, $drawY, $drawW, $drawH)
-            }
-            finally {
-                $img.Dispose()
-            }
-        } else {
-            DrawCenteredText $imagePath ($x + 28) ($y + 88) ($w - 56) 56 20 "#817d72"
-        }
-        DrawText $name ($x + 24) ($y + $h - 82) 24 "#252521" $true
-        DrawText "$price · $status" ($x + 24) ($y + $h - 44) 21 "#66625a"
+    foreach ($category in $payload.categories) {
+        $placement = $previewPlacements[$category]
+        $product = $payload.products | Where-Object { $_.category -eq $category } | Select-Object -First 1
+        $px = [int]$placement.x
+        $py = [int]$placement.y
+        $pw = [int]$placement.w
+        $ph = [int]$placement.h
+        FillRect ($px - 12) ($py - 12) ($pw + 24) ($ph + 24) "#f1efe8"
+        StrokeRect ($px - 12) ($py - 12) ($pw + 24) ($ph + 24) "#dad5c8"
+        $path = if ($product) { [string]$product.resolved_image_path } else { "" }
+        DrawImageFit $path $px $py $pw $ph ([string]$placement.fallback)
     }
 
-    FillRect 80 1182 920 74 "#22211e"
-    DrawText "搜索词：$($payload.style) / $($payload.scene) / 一套照着买 / 授权素材" 112 1204 24 "#fffdf7" $true
-    DrawText "不使用平台博主图；不把 AI 真人图包装成真实试穿；价格和品牌发布前人工确认。" 86 1270 18 "#85827a"
+    DrawText "单品拆解" 674 286 26 "#20201d" $true
+    $categoryTextParts = @()
+    foreach ($category in $payload.categories) { $categoryTextParts += (CategoryLabel ([string]$category)) }
+    DrawText "本次展示：$($categoryTextParts -join ' / ')" 674 328 20 "#77736a"
+
+    $categories = @($payload.categories)
+    $itemGap = if ($categories.Count -le 4) { 164 } else { 158 }
+    for ($i = 0; $i -lt $categories.Count; $i++) {
+        $category = $categories[$i]
+        $product = $payload.products | Where-Object { $_.category -eq $category } | Select-Object -First 1
+        $x = 674
+        $y = 282 + ($i * $itemGap)
+        FillRect $x $y 326 136 "#fbfaf6"
+        StrokeRect $x $y 326 136 "#d8d3c6"
+        FillRect ($x + 16) ($y + 20) 98 98 "#efede6"
+        if ($product) {
+            $name = ClipText ([string]$product.name) 11
+            $price = if ($product.price) { "$($product.price)元" } else { "价格待填" }
+            $status = if ($product.publishable) { "可发布" } else { "仅内部参考" }
+            if ($product.demo) { $status = "demo待替换" }
+            DrawImageFit ([string]$product.resolved_image_path) ($x + 18) ($y + 22) 94 94 "待补图"
+        } else {
+            $name = "$(CategoryLabel $category)待匹配"
+            $price = "价格待填"
+            $status = "待补素材"
+            DrawCenteredText "待补图" ($x + 18) ($y + 22) 94 94 16 "#817d72"
+        }
+        DrawText "$($i + 1). $(CategoryLabel $category)" ($x + 130) ($y + 20) 18 "#77736a" $true
+        DrawText $name ($x + 130) ($y + 53) 25 "#20201d" $true
+        DrawText "$price / $status" ($x + 130) ($y + 91) 20 "#68645c"
+    }
+
+    FillRect 70 1142 930 72 "#20201d"
+    DrawText "搜索词：$($payload.style) / $($payload.scene) / 一套照着买 / 授权素材" 102 1164 24 "#fffef8" $true
+    DrawText "不使用平台博主图；不把 AI 真人图包装成真实试穿；价格和品牌发布前人工确认。" 76 1248 18 "#85827a"
 
     $outputPath = [string]$OutputPath
     [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($outputPath)) | Out-Null

@@ -4,6 +4,7 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import shutil
 from typing import Callable
 from urllib.error import URLError
 from urllib.parse import urlparse
@@ -46,6 +47,10 @@ class Product:
     @property
     def publishable(self) -> bool:
         return self.authorization_status.lower() in USABLE_AUTH_STATUSES
+
+    @property
+    def demo(self) -> bool:
+        return self.source.strip().lower() == "manual-demo" or "demo row" in self.notes.strip().lower()
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,13 @@ class MaterialCheckReport:
 class InternalImageMaterial:
     product: Product
     image_bytes: int
+
+
+@dataclass(frozen=True)
+class LocalImageMaterial:
+    product: Product
+    image_bytes: int
+    replaced_product_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +167,7 @@ def validate_product_library(path: Path, project_root: Path | None = None) -> Ma
             _check_tags(issues, row, product_id, "style_tags")
             _check_tags(issues, row, product_id, "scene_tags")
             _check_publishable_boundary(issues, product_id, auth_status)
+            _check_demo_material_boundary(issues, row, product_id)
 
     if not issues:
         issues.append(MaterialCheckIssue("OK", "library", "-", "Product library is ready for publishable board matching"))
@@ -218,6 +231,108 @@ def add_internal_image_material(
     )
     _append_product(product_library_path, product)
     return InternalImageMaterial(product=product, image_bytes=len(image_bytes))
+
+
+def add_local_image_material(
+    product_library_path: Path,
+    source_image_path: Path,
+    authorization_status: str,
+    name: str | None = None,
+    category: str | None = None,
+    style_tags: list[str] | None = None,
+    scene_tags: list[str] | None = None,
+    price: int | None = None,
+    colors: list[str] | None = None,
+    product_id: str | None = None,
+    source: str | None = None,
+    notes: str | None = None,
+    material_dir: Path = Path("data/materials/local"),
+    replace_product_id: str | None = None,
+    project_root: Path | None = None,
+) -> LocalImageMaterial:
+    status = authorization_status.strip().lower()
+    if status not in VALID_AUTH_STATUSES:
+        allowed = ", ".join(sorted(VALID_AUTH_STATUSES))
+        raise ValueError(f"authorization_status must be one of: {allowed}")
+
+    root = project_root or Path.cwd()
+    path = product_library_path if product_library_path.is_absolute() else root / product_library_path
+    source_image = source_image_path if source_image_path.is_absolute() else root / source_image_path
+    if not source_image.exists():
+        raise FileNotFoundError(f"Local image not found: {source_image_path}")
+    if not source_image.is_file():
+        raise ValueError(f"Local image path is not a file: {source_image_path}")
+
+    products = load_product_library(path)
+    existing_by_id = {product.product_id: product for product in products}
+    replacement = None
+    if replace_product_id:
+        replacement = existing_by_id.get(replace_product_id)
+        if replacement is None:
+            raise ValueError(f"Product to replace not found: {replace_product_id}")
+
+    final_name = (name or (replacement.name if replacement else "")).strip()
+    final_category = (category or (replacement.category if replacement else "")).strip()
+    final_style_tags = style_tags if style_tags is not None else (replacement.style_tags if replacement else [])
+    final_scene_tags = scene_tags if scene_tags is not None else (replacement.scene_tags if replacement else [])
+    final_price = price if price is not None else (replacement.price if replacement else None)
+    final_colors = colors if colors is not None else (replacement.colors if replacement else [])
+
+    if not final_name:
+        raise ValueError("name is required when not replacing an existing product")
+    if final_category not in REQUIRED_CATEGORIES:
+        allowed = ", ".join(REQUIRED_CATEGORIES)
+        raise ValueError(f"Invalid category '{final_category}'. Use one of: {allowed}")
+    if not final_style_tags:
+        raise ValueError("style_tags must not be empty")
+    if not final_scene_tags:
+        raise ValueError("scene_tags must not be empty")
+
+    existing_ids = set(existing_by_id)
+    if replacement:
+        final_product_id = product_id.strip() if product_id else replacement.product_id
+        if final_product_id != replacement.product_id and final_product_id in existing_ids:
+            raise ValueError(f"product_id already exists: {final_product_id}")
+    else:
+        prefix = "internal" if status in {"internal", "unknown"} else status
+        final_product_id = _unique_product_id(product_id or f"{prefix}-{_slugify(final_name)}", existing_ids)
+
+    image_bytes = source_image.read_bytes()
+    extension = _detect_image_extension(image_bytes, "", source_image.name)
+    material_dir = material_dir if material_dir.is_absolute() else root / material_dir
+    if status in {"internal", "unknown"} and material_dir.name == "local":
+        material_dir = material_dir.parent / "internal"
+    material_dir.mkdir(parents=True, exist_ok=True)
+    target_image = material_dir / f"{final_product_id}{extension}"
+    if source_image.resolve() != target_image.resolve():
+        shutil.copyfile(source_image, target_image)
+
+    relative_source = _relative_path_for_csv(source_image, root)
+    relative_image_path = _relative_path_for_csv(target_image, root)
+    source_note = (source or f"local:{relative_source}").strip()
+    base_note = "Internal reference only; not for publishable board." if status in {"internal", "unknown"} else "Local owned or authorized material."
+    final_notes = notes.strip() if notes else base_note
+    if replacement:
+        final_notes = f"{final_notes} Replaced {replacement.product_id}."
+
+    product = Product(
+        product_id=final_product_id,
+        name=final_name,
+        category=final_category,
+        price=final_price,
+        image_path=relative_image_path,
+        source=source_note,
+        authorization_status=status,
+        style_tags=final_style_tags,
+        scene_tags=final_scene_tags,
+        colors=final_colors,
+        notes=final_notes,
+    )
+    if replacement:
+        _replace_product_row(path, product)
+    else:
+        _append_product(path, product)
+    return LocalImageMaterial(product=product, image_bytes=len(image_bytes), replaced_product_id=replace_product_id)
 
 
 def import_internal_shop_hot_materials(
@@ -548,6 +663,9 @@ def _score_product(product: Product, style: str, scene: str, budget: int | None)
     if product.publishable:
         score += 1
         reasons.append(f"publishable: {product.authorization_status}")
+    if product.demo:
+        score -= 1
+        reasons.append("demo placeholder")
     return ProductMatch(product=product, score=score, reasons=reasons)
 
 
@@ -698,5 +816,19 @@ def _check_publishable_boundary(issues: list[MaterialCheckIssue], product_id: st
                 product_id,
                 "authorization_status",
                 f"{auth_status} material is internal only and will be excluded from publishable matching",
+            )
+        )
+
+
+def _check_demo_material_boundary(issues: list[MaterialCheckIssue], row: dict[str, str], product_id: str) -> None:
+    source = row.get("source", "").strip().lower()
+    notes = row.get("notes", "").strip().lower()
+    if source == "manual-demo" or "demo row" in notes:
+        issues.append(
+            MaterialCheckIssue(
+                "WARN",
+                product_id,
+                "source",
+                "Demo material is for offline verification; replace it with own, authorized, or internal-reference material",
             )
         )

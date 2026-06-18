@@ -13,6 +13,7 @@ from outfit_scout.products import (
     VALID_AUTH_STATUSES,
     Product,
     add_internal_image_material,
+    add_local_image_material,
     import_internal_shop_hot_materials,
     load_product_library,
     match_products,
@@ -134,6 +135,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory for downloaded internal-reference images.",
     )
     add_internal_parser.set_defaults(func=handle_materials_add_internal_image)
+    add_local_parser = materials_subparsers.add_parser(
+        "add-local-image",
+        help="Copy a local image into the material library, optionally replacing a demo row.",
+    )
+    add_local_parser.add_argument("--image", required=True, help="Local image file to copy into data/materials.")
+    add_local_parser.add_argument("--name", help="Material name. Optional when --replace-product-id is used.")
+    add_local_parser.add_argument("--category", choices=REQUIRED_CATEGORIES, help="Product category.")
+    add_local_parser.add_argument("--style-tags", help="Pipe-separated style tags.")
+    add_local_parser.add_argument("--scene-tags", help="Pipe-separated scene tags.")
+    add_local_parser.add_argument("--colors", default="", help="Optional pipe-separated color tags.")
+    add_local_parser.add_argument("--price", type=int, help="Optional price hint.")
+    add_local_parser.add_argument("--product-id", help="Optional product id for new rows or replacement rows.")
+    add_local_parser.add_argument(
+        "--authorization-status",
+        default="internal",
+        choices=sorted(VALID_AUTH_STATUSES),
+        help="Material status. Use internal for references, own/authorized/licensed/usable for default rendering.",
+    )
+    add_local_parser.add_argument("--source", help="Optional source note or URL.")
+    add_local_parser.add_argument("--notes", help="Optional material notes.")
+    add_local_parser.add_argument(
+        "--replace-product-id",
+        help="Replace an existing row, such as demo-clean-shirt, while reusing omitted fields from that row.",
+    )
+    add_local_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    add_local_parser.add_argument(
+        "--material-dir",
+        default="data/materials/local",
+        help="Directory for copied local images. Internal/unknown rows default to data/materials/internal.",
+    )
+    add_local_parser.set_defaults(func=handle_materials_add_local_image)
     import_shop_parser = materials_subparsers.add_parser(
         "import-shop-internal",
         help="Import a manually prepared shop hot-product CSV as internal-reference materials.",
@@ -186,6 +222,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     render_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
     render_parser.add_argument("--include-internal", action="store_true", help="Include internal-reference materials.")
+    render_parser.add_argument(
+        "--categories",
+        default=",".join(REQUIRED_CATEGORIES),
+        help="Comma-separated categories to render, e.g. top,bottom or top,bottom,shoes.",
+    )
     render_parser.add_argument(
         "--skip-material-check",
         action="store_true",
@@ -345,7 +386,8 @@ def handle_match_products(args: argparse.Namespace) -> int:
             product = match.product
             price = product.price if product.price is not None else "N/A"
             publishable = "yes" if product.publishable else "internal only"
-            print(f"  - {product.name} | price={price} | auth={product.authorization_status} | publishable={publishable}")
+            demo_note = " | demo placeholder" if product.demo else ""
+            print(f"  - {product.name} | price={price} | auth={product.authorization_status} | publishable={publishable}{demo_note}")
             print(f"    image: {product.image_path}")
             print(f"    score={match.score} | reasons: {', '.join(match.reasons)}")
     return 0
@@ -434,6 +476,46 @@ def handle_materials_add_internal_image(args: argparse.Namespace) -> int:
     return 0
 
 
+def handle_materials_add_local_image(args: argparse.Namespace) -> int:
+    style_tags = _split_cli_tags(args.style_tags) if args.style_tags else None
+    scene_tags = _split_cli_tags(args.scene_tags) if args.scene_tags else None
+    colors = _split_cli_tags(args.colors)
+    material = add_local_image_material(
+        product_library_path=Path(args.product_library),
+        source_image_path=Path(args.image),
+        authorization_status=args.authorization_status,
+        name=args.name,
+        category=args.category,
+        style_tags=style_tags,
+        scene_tags=scene_tags,
+        price=args.price,
+        colors=colors if colors else None,
+        product_id=args.product_id,
+        source=args.source,
+        notes=args.notes,
+        material_dir=Path(args.material_dir),
+        replace_product_id=args.replace_product_id,
+        project_root=Path.cwd(),
+    )
+
+    product = material.product
+    action = "Replaced" if material.replaced_product_id else "Added"
+    print(f"{action} local material: {product.product_id}")
+    if material.replaced_product_id:
+        print(f"Replaced row: {material.replaced_product_id}")
+    print(f"Authorization: {product.authorization_status}")
+    print(f"Publishable matching: {'yes' if product.publishable else 'no'}")
+    print(f"Category: {product.category}")
+    print(f"Image: {product.image_path}")
+    print(f"Bytes: {material.image_bytes}")
+    if product.source:
+        print(f"Source: {product.source}")
+    if product.notes:
+        print(f"Notes: {product.notes}")
+    print("Next: run `python -m outfit_scout.cli materials check`, then `match-products`, then `render-board`.")
+    return 0
+
+
 def handle_materials_import_shop_internal(args: argparse.Namespace) -> int:
     if args.limit is not None and args.limit <= 0:
         raise ValueError("--limit must be greater than 0")
@@ -483,6 +565,7 @@ def handle_materials_promote(args: argparse.Namespace) -> int:
 
 
 def handle_render_board(args: argparse.Namespace) -> int:
+    categories = _parse_categories(args.categories)
     if not args.skip_material_check:
         gate_exit = _run_render_material_gate(Path(args.product_library), Path.cwd(), args.include_internal)
         if gate_exit != 0:
@@ -497,19 +580,20 @@ def handle_render_board(args: argparse.Namespace) -> int:
         include_internal=args.include_internal,
         limit_per_category=1,
     )
-    missing_categories = [category for category in REQUIRED_CATEGORIES if not matches.get(category)]
+    missing_categories = [category for category in categories if not matches.get(category)]
     if missing_categories:
         print(f"[WARN] Render has no matched products for categories: {', '.join(missing_categories)}")
+    print(f"Render categories: {', '.join(categories)}")
     rendered_boards = []
     svg_board = None
     if args.format in {"svg", "png", "all"}:
-        svg_board = render_board_svg(matches, args.style, args.scene, args.budget, Path(args.output_dir))
+        svg_board = render_board_svg(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories)
         if args.format in {"svg", "all"}:
             rendered_boards.append(svg_board)
     if args.format in {"html", "all"}:
-        rendered_boards.append(render_board_html(matches, args.style, args.scene, args.budget, Path(args.output_dir)))
+        rendered_boards.append(render_board_html(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories))
     if args.format in {"png", "all"} and svg_board is not None:
-        png = render_board_png(matches, args.style, args.scene, args.budget, Path(args.output_dir))
+        png = render_board_png(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories)
         print(f"Board PNG: {png.path}")
         print("PNG renderer: Windows System.Drawing")
 
@@ -596,6 +680,21 @@ def _format_metrics(likes: int | None, favorites: int | None, comments: int | No
         f"favorites={favorites if favorites is not None else 'N/A'}, "
         f"comments={comments if comments is not None else 'N/A'}"
     )
+
+
+def _parse_categories(value: str) -> list[str]:
+    categories = [item.strip().lower() for item in value.split(",") if item.strip()]
+    if not categories:
+        raise ValueError("--categories must include at least one category")
+    invalid = [category for category in categories if category not in REQUIRED_CATEGORIES]
+    if invalid:
+        allowed = ", ".join(REQUIRED_CATEGORIES)
+        raise ValueError(f"Invalid --categories value(s): {', '.join(invalid)}. Use comma-separated values from: {allowed}")
+    deduped = []
+    for category in categories:
+        if category not in deduped:
+            deduped.append(category)
+    return deduped
 
 
 def _filter_materials(

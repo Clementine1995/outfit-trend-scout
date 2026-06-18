@@ -27,8 +27,11 @@ Completed:
 - Stage 2 render prototype: `render-board` exports SVG, HTML, and PNG drafts.
   PNG currently uses Windows System.Drawing through PowerShell, keeping Python
   runtime dependencies at zero.
+- The board template uses a left-side outfit preview plus a right-side product
+  breakdown, so missing categories and demo placeholders are visible.
 - Material library hardening: `materials check/list/add-internal-image/
-  import-shop-internal/promote`, plus a default material gate before rendering.
+  add-local-image/import-shop-internal/promote`, plus a default material gate
+  before rendering.
 
 Current local demo material state:
 
@@ -36,14 +39,17 @@ Current local demo material state:
 - 4 rows are publishable by default.
 - `demo-hair-clip` is `internal`, so it is excluded from publishable matching
   unless `--include-internal` is explicit.
-- `materials check` is expected to report `WARN=1 ERROR=0` with the demo data.
+- `materials check` is expected to report `ERROR=0` with the demo data, plus
+  warnings that demo/internal rows should be replaced before real publishing.
+- Demo rows remain usable for offline verification, but `match-products` labels
+  them as demo placeholders and gives them lower priority than real materials.
 
 ## Setup
 
 Use PowerShell from the repository root:
 
 ```powershell
-cd E:\workspace\outfit-trend-scout
+cd F:\codex-project\outfit-trend-scout
 $env:PYTHONPATH = "src"
 ```
 
@@ -102,6 +108,12 @@ python -m outfit_scout.cli materials check
 python -m outfit_scout.cli materials list --publishable-only
 ```
 
+Replace a demo row with a local self-owned or authorized image:
+
+```powershell
+python -m outfit_scout.cli materials add-local-image --image data/materials/my-shirt.png --replace-product-id demo-clean-shirt --authorization-status own --source "self-owned" --notes "personal wardrobe photo"
+```
+
 Match local products for a board:
 
 ```powershell
@@ -113,11 +125,16 @@ Render a board draft:
 ```powershell
 python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300
 python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png --categories top,bottom
 ```
 
 `render-board` runs `materials check` first by default. It stops on material
 errors, allows non-publishable warnings, and excludes internal materials unless
 `--include-internal` is set.
+
+Use `--categories` to customize the board structure for lighter outfits. Valid
+categories are `top,bottom,shoes,bag,accessory`; omit categories that do not
+belong in the current outfit.
 
 ## Material Workflow
 
@@ -137,6 +154,13 @@ Add direct internal-reference images:
 
 ```powershell
 python -m outfit_scout.cli materials add-internal-image --url "https://example.com/item.png" --name "Internal reference top" --category top --style-tags "Clean fit" --scene-tags "your scene"
+```
+
+Add a local image as internal reference or as publishable material:
+
+```powershell
+python -m outfit_scout.cli materials add-local-image --image data/materials/reference-shirt.jpg --name "Shop reference shirt" --category top --style-tags "Clean fit" --scene-tags "通勤" --authorization-status internal --notes "reference only"
+python -m outfit_scout.cli materials add-local-image --image data/materials/my-owned-shirt.png --name "Owned white jacket" --category top --style-tags "Clean fit" --scene-tags "通勤" --authorization-status own --source "self-owned"
 ```
 
 Import a manually prepared shop hot-product CSV as internal reference:
@@ -163,6 +187,7 @@ python scripts\verify_step6.py
 python scripts\verify_step7.py
 python scripts\verify_materials_check.py
 python scripts\verify_materials_list.py
+python scripts\verify_materials_local_image.py
 python scripts\verify_render_material_gate.py
 python scripts\verify_stage2_render.py
 python scripts\verify_stage2_png.py
@@ -181,6 +206,7 @@ python scripts\verify_step7.py
 python scripts\verify_materials_check.py
 python scripts\verify_materials_list.py
 python scripts\verify_materials_internal_image.py
+python scripts\verify_materials_local_image.py
 python scripts\verify_materials_shop_import.py
 python scripts\verify_materials_promote.py
 python scripts\verify_render_material_gate.py
@@ -202,6 +228,10 @@ Do not commit these unless intentionally sanitized or explicitly requested:
 The next useful loop is material library quality:
 
 - Replace demo rows with real self-owned or authorized product materials.
+- Use `materials add-local-image --replace-product-id demo-...` for the
+  smoothest replacement path.
 - Fill out price, category, style tags, scene tags, color, source, and notes.
 - Run `materials check` before `render-board`.
+- Add a multi-template render system. Good online template images can be used
+  as internal-only layout references, then rebuilt as original local templates.
 - Keep the app CLI-only until the data and rendering workflow is stable.

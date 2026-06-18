@@ -23,14 +23,16 @@ def render_board_svg(
     budget: int | None,
     output_root: Path,
     report_date: date | None = None,
+    categories: list[str] | None = None,
 ) -> RenderedBoard:
     report_date = report_date or date.today()
     output_dir = output_root / report_date.isoformat()
     output_dir.mkdir(parents=True, exist_ok=True)
     file_name = f"board-{_slug(style)}-{_slug(scene)}.svg"
     path = output_dir / file_name
-    selected = _select_products(matches)
-    path.write_text(_render_svg(selected, style, scene, budget), encoding="utf-8")
+    selected_categories = categories or REQUIRED_CATEGORIES
+    selected = _select_products(matches, selected_categories)
+    path.write_text(_render_svg(selected, style, scene, budget, selected_categories), encoding="utf-8")
     return RenderedBoard(path=path, product_count=len(selected), format="svg")
 
 
@@ -41,61 +43,65 @@ def render_board_html(
     budget: int | None,
     output_root: Path,
     report_date: date | None = None,
+    categories: list[str] | None = None,
 ) -> RenderedBoard:
     report_date = report_date or date.today()
     output_dir = output_root / report_date.isoformat()
     output_dir.mkdir(parents=True, exist_ok=True)
     file_name = f"board-{_slug(style)}-{_slug(scene)}.html"
     path = output_dir / file_name
-    selected = _select_products(matches)
-    svg = _render_svg(selected, style, scene, budget)
+    selected_categories = categories or REQUIRED_CATEGORIES
+    selected = _select_products(matches, selected_categories)
+    svg = _render_svg(selected, style, scene, budget, selected_categories)
     path.write_text(_render_html(svg, style, scene), encoding="utf-8")
     return RenderedBoard(path=path, product_count=len(selected), format="html")
 
 
-def _select_products(matches: dict[str, list[ProductMatch]]) -> list[ProductMatch]:
+def _select_products(matches: dict[str, list[ProductMatch]], categories: list[str]) -> list[ProductMatch]:
     selected = []
-    for category in REQUIRED_CATEGORIES:
+    for category in categories:
         category_matches = matches.get(category, [])
         if category_matches:
             selected.append(category_matches[0])
     return selected
 
 
-def _render_svg(products: list[ProductMatch], style: str, scene: str, budget: int | None) -> str:
+def _render_svg(products: list[ProductMatch], style: str, scene: str, budget: int | None, categories: list[str]) -> str:
     width = 1080
     height = 1350
     budget_text = f"{budget}元内" if budget else "预算待筛"
-    title = f"{budget_text} {scene}{style}"
-    subtitle = "一套照着买的白底清单"
-    slots = _slot_boxes()
-    product_cards = []
-    for index, slot in enumerate(slots):
-        match = products[index] if index < len(products) else None
-        product_cards.append(_product_card(slot, match, index + 1))
+    title = f"{scene}{style}"
+    subtitle = "一套照着买"
+    preview = _outfit_preview(products, categories)
+    list_items = []
+    item_gap = 164 if len(categories) <= 4 else 158
+    for index, category in enumerate(categories):
+        match = next((item for item in products if item.product.category == category), None)
+        list_items.append(_product_list_item(674, 282 + index * item_gap, 326, 136, match, index + 1, category))
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
   <defs>
-    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fbfbf8"/>
-      <stop offset="100%" stop-color="#f1f0e9"/>
-    </linearGradient>
     <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#444033" flood-opacity="0.12"/>
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#202020" flood-opacity="0.10"/>
     </filter>
   </defs>
-  <rect width="1080" height="1350" fill="url(#paper)"/>
-  <rect x="48" y="48" width="984" height="1254" rx="18" fill="#ffffff" stroke="#d8d5ca" stroke-width="2" filter="url(#softShadow)"/>
-  <rect x="80" y="80" width="920" height="118" rx="14" fill="#f3f1ea"/>
-  <text x="104" y="126" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="700" fill="#8a4b2f">OUTFIT LIST</text>
-  <text x="104" y="174" font-family="Microsoft YaHei, Arial, sans-serif" font-size="46" font-weight="800" fill="#22211e">{escape(title)}</text>
-  <rect x="744" y="102" width="232" height="64" rx="32" fill="#22211e"/>
-  <text x="860" y="144" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="700" fill="#fffdf7">{escape(subtitle)}</text>
-  <text x="86" y="238" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" fill="#66645c">上衣 / 下装 / 鞋包 / 配饰，发布前人工确认价格和授权</text>
-  {''.join(product_cards)}
-  <rect x="80" y="1182" width="920" height="74" rx="16" fill="#22211e"/>
-  <text x="112" y="1228" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="700" fill="#fffdf7">搜索词：{escape(style)} / {escape(scene)} / 一套照着买 / 授权素材</text>
-  <text x="86" y="1288" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#85827a">不使用平台博主图；不把 AI 真人图包装成真实试穿；价格和品牌发布前人工确认。</text>
+  <rect width="1080" height="1350" fill="#f5f4ef"/>
+  <rect x="42" y="42" width="996" height="1266" rx="10" fill="#ffffff" stroke="#d8d3c6" stroke-width="2" filter="url(#softShadow)"/>
+  <text x="74" y="102" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="800" fill="#6d6a62">OUTFIT BOARD</text>
+  <text x="74" y="166" font-family="Microsoft YaHei, Arial, sans-serif" font-size="58" font-weight="900" fill="#20201d">{escape(_clip(title, 14))}</text>
+  <text x="76" y="214" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" fill="#69665f">{escape(budget_text)} / 白底商品清单 / 发布前确认价格和授权</text>
+  <rect x="796" y="86" width="204" height="76" rx="6" fill="#20201d"/>
+  <text x="898" y="134" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="800" fill="#fffef8">{escape(subtitle)}</text>
+  <rect x="70" y="260" width="574" height="842" rx="8" fill="#fbfaf6" stroke="#d8d3c6" stroke-width="2"/>
+  <text x="100" y="314" font-family="Microsoft YaHei, Arial, sans-serif" font-size="26" font-weight="800" fill="#20201d">完整搭配预览</text>
+  <text x="100" y="352" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" fill="#77736a">用本地商品图模拟上身组合，不使用平台图发布</text>
+  {preview}
+  <text x="674" y="314" font-family="Microsoft YaHei, Arial, sans-serif" font-size="26" font-weight="800" fill="#20201d">单品拆解</text>
+  <text x="674" y="352" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" fill="#77736a">{escape(_category_summary(categories))}</text>
+  {''.join(list_items)}
+  <rect x="70" y="1142" width="930" height="72" rx="8" fill="#20201d"/>
+  <text x="102" y="1187" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="800" fill="#fffef8">搜索词：{escape(style)} / {escape(scene)} / 一套照着买 / 授权素材</text>
+  <text x="76" y="1266" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#85827a">不使用平台博主图；不把 AI 真人图包装成真实试穿；价格和品牌发布前人工确认。</text>
 </svg>
 """
 
@@ -138,51 +144,73 @@ def _render_html(svg: str, style: str, scene: str) -> str:
 """
 
 
-def _slot_boxes() -> list[tuple[int, int, int, int, str]]:
-    return [
-        (80, 282, 430, 390, "上衣"),
-        (570, 282, 430, 390, "下装"),
-        (80, 710, 280, 340, "鞋"),
-        (400, 710, 280, 340, "包"),
-        (720, 710, 280, 340, "配饰"),
+def _outfit_preview(products: list[ProductMatch], categories: list[str]) -> str:
+    placements = {
+        "top": (205, 398, 292, 250, "上衣"),
+        "bottom": (220, 635, 262, 330, "下装"),
+        "shoes": (148, 940, 178, 110, "鞋"),
+        "bag": (445, 530, 132, 164, "包"),
+        "accessory": (458, 778, 118, 118, "配饰"),
+    }
+    parts = [
+        '<line x1="357" y1="382" x2="357" y2="1050" stroke="#dfdbcf" stroke-width="2" stroke-dasharray="8 10"/>',
+        '<ellipse cx="357" cy="1058" rx="210" ry="24" fill="#ebe7dc"/>',
     ]
+    for category in categories:
+        match = next((item for item in products if item.product.category == category), None)
+        parts.append(_preview_item(placements[category], match))
+    return "\n  ".join(parts)
 
 
-def _product_card(slot: tuple[int, int, int, int, str], match: ProductMatch | None, index: int) -> str:
-    x, y, width, height, fallback_label = slot
+def _preview_item(slot: tuple[int, int, int, int, str], match: ProductMatch | None) -> str:
+    x, y, width, height, label = slot
     if match:
-        product = match.product
-        label = product.name
-        category = product.category
-        price = f"{product.price}元" if product.price is not None else "价格待填"
-        image_path = product.image_path
-        status = "可发布" if product.publishable else "仅内部参考"
-        image_href = _image_href(product.image_path)
+        image_href = _image_href(match.product.image_path)
+        name = match.product.name
     else:
-        label = f"{fallback_label}待匹配"
-        category = fallback_label
-        price = "价格待填"
-        image_path = "替换为本地商品图"
-        status = "待补素材"
         image_href = None
-
-    image_height = height - 122
-    accent = "#8a4b2f" if index <= 2 else "#55624c"
+        name = f"{label}待匹配"
     image_content = (
-        f'<image href="{escape(image_href)}" x="{x + 34}" y="{y + 34}" width="{width - 68}" height="{image_height - 20}" preserveAspectRatio="xMidYMid meet"/>'
+        f'<image href="{escape(image_href)}" x="{x}" y="{y}" width="{width}" height="{height}" preserveAspectRatio="xMidYMid meet"/>'
         if image_href
-        else f'<text x="{x + width / 2}" y="{y + 128}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="21" fill="#817d72">{escape(image_path)}</text>'
+        else f'<text x="{x + width / 2}" y="{y + height / 2}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#8b877d">{escape(name)}</text>'
     )
     return f"""
   <g>
-    <rect x="{x}" y="{y}" width="{width}" height="{height}" rx="16" fill="#fbfaf7" stroke="#d9d5c8" stroke-width="2"/>
-    <rect x="{x + 18}" y="{y + 18}" width="{width - 36}" height="{image_height}" rx="14" fill="#efeee8" stroke="#cbc7b9" stroke-dasharray="10 9"/>
-    <circle cx="{x + 50}" cy="{y + 52}" r="25" fill="{accent}"/>
-    <text x="{x + 50}" y="{y + 61}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="800" fill="#fffdf7">{index}</text>
-    <text x="{x + width - 32}" y="{y + 58}" text-anchor="end" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="700" fill="{accent}">{escape(category)}</text>
+    <rect x="{x - 12}" y="{y - 12}" width="{width + 24}" height="{height + 24}" rx="8" fill="#f1efe8" stroke="#dad5c8" stroke-dasharray="8 8"/>
     {image_content}
-    <text x="{x + 24}" y="{y + height - 72}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="800" fill="#252521">{escape(label)}</text>
-    <text x="{x + 24}" y="{y + height - 36}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="21" fill="#66625a">{escape(price)} · {escape(status)}</text>
+  </g>"""
+
+
+def _product_list_item(x: int, y: int, width: int, height: int, match: ProductMatch | None, index: int, category: str) -> str:
+    if match:
+        product = match.product
+        label = _clip(product.name, 11)
+        price = f"{product.price}元" if product.price is not None else "价格待填"
+        status = "可发布" if product.publishable else "仅内部参考"
+        if product.demo:
+            status = "demo待替换"
+        image_href = _image_href(product.image_path)
+    else:
+        label = f"{_category_label(category)}待匹配"
+        price = "价格待填"
+        status = "待补素材"
+        image_href = None
+
+    thumb_size = 94
+    image_content = (
+        f'<image href="{escape(image_href)}" x="{x + 18}" y="{y + 22}" width="{thumb_size}" height="{thumb_size}" preserveAspectRatio="xMidYMid meet"/>'
+        if image_href
+        else f'<text x="{x + 65}" y="{y + 76}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="16" fill="#817d72">待补图</text>'
+    )
+    return f"""
+  <g>
+    <rect x="{x}" y="{y}" width="{width}" height="{height}" rx="8" fill="#fbfaf6" stroke="#d8d3c6" stroke-width="2"/>
+    <rect x="{x + 16}" y="{y + 20}" width="{thumb_size + 4}" height="{thumb_size + 4}" rx="6" fill="#efede6"/>
+    {image_content}
+    <text x="{x + 130}" y="{y + 42}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="800" fill="#77736a">{index}. {escape(_category_label(category))}</text>
+    <text x="{x + 130}" y="{y + 78}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="900" fill="#20201d">{escape(label)}</text>
+    <text x="{x + 130}" y="{y + 112}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" fill="#68645c">{escape(price)} / {escape(status)}</text>
   </g>
 """
 
@@ -199,3 +227,22 @@ def _image_href(image_path: str) -> str | None:
 def _slug(value: str) -> str:
     cleaned = "".join(char.lower() if char.isalnum() else "-" for char in value.strip())
     return "-".join(part for part in cleaned.split("-") if part) or "board"
+
+
+def _clip(value: str, max_chars: int) -> str:
+    return value if len(value) <= max_chars else value[: max_chars - 1] + "…"
+
+
+def _category_label(category: str) -> str:
+    return {
+        "top": "上衣",
+        "bottom": "下装",
+        "shoes": "鞋",
+        "bag": "包",
+        "accessory": "配饰",
+    }.get(category, category)
+
+
+def _category_summary(categories: list[str]) -> str:
+    labels = " / ".join(_category_label(category) for category in categories)
+    return f"本次展示：{labels}"
