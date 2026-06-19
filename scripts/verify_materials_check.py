@@ -23,9 +23,10 @@ def main() -> int:
         bad_library.write_text(
             "\n".join(
                 [
-                    "product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes",
+                    "product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes,crop_left_pct,crop_top_pct,crop_right_pct,crop_bottom_pct,padding_pct",
                     "bad-one,Bad row,hat,abc,data/materials/missing.png,manual-demo,unknown,,通勤,black,broken row",
                     "bad-two,Bad auth,top,29,data/materials/demo-clean-shirt.png,manual-demo,stolen,Clean fit,,white,broken auth",
+                    "bad-crop,Bad crop,top,29,data/materials/demo-clean-shirt.png,manual-demo,usable,Clean fit,scene,white,broken crop,90,10,10,10,45",
                 ]
             ),
             encoding="utf-8",
@@ -38,6 +39,8 @@ def main() -> int:
         assert any(issue.field == "authorization_status" for issue in bad_report.issues)
         assert any(issue.field == "style_tags" for issue in bad_report.issues)
         assert any(issue.field == "scene_tags" for issue in bad_report.issues)
+        assert any(issue.field == "crop_left_pct" for issue in bad_report.issues)
+        assert any(issue.field == "padding_pct" for issue in bad_report.issues)
 
     print("Materials check verification passed: readiness warnings and validation errors")
     return 0

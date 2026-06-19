@@ -27,6 +27,13 @@ REQUIRED_PRODUCT_COLUMNS = {
     "colors",
     "notes",
 }
+OPTIONAL_PRODUCT_COLUMNS = {
+    "crop_left_pct",
+    "crop_top_pct",
+    "crop_right_pct",
+    "crop_bottom_pct",
+    "padding_pct",
+}
 MAX_INTERNAL_IMAGE_BYTES = 8 * 1024 * 1024
 
 
@@ -43,6 +50,11 @@ class Product:
     scene_tags: list[str]
     colors: list[str]
     notes: str
+    crop_left_pct: float = 0.0
+    crop_top_pct: float = 0.0
+    crop_right_pct: float = 0.0
+    crop_bottom_pct: float = 0.0
+    padding_pct: float = 0.0
 
     @property
     def publishable(self) -> bool:
@@ -111,6 +123,27 @@ class ShopHotImportResult:
     skipped: list[str]
 
 
+@dataclass(frozen=True)
+class MaterialGap:
+    category: str
+    status: str
+    matched_products: list[Product]
+    suggestion: str
+
+
+@dataclass(frozen=True)
+class MaterialGapReport:
+    style: str
+    scene: str
+    budget: int | None
+    categories: list[str]
+    gaps: list[MaterialGap]
+
+    @property
+    def ready(self) -> bool:
+        return all(gap.status == "ready" for gap in self.gaps)
+
+
 def load_product_library(path: Path) -> list[Product]:
     if not path.exists():
         raise FileNotFoundError(f"Product library not found: {path}")
@@ -166,6 +199,7 @@ def validate_product_library(path: Path, project_root: Path | None = None) -> Ma
             _check_auth_status(issues, row, product_id)
             _check_tags(issues, row, product_id, "style_tags")
             _check_tags(issues, row, product_id, "scene_tags")
+            _check_image_adjustments(issues, row, product_id)
             _check_publishable_boundary(issues, product_id, auth_status)
             _check_demo_material_boundary(issues, row, product_id)
 
@@ -327,6 +361,11 @@ def add_local_image_material(
         scene_tags=final_scene_tags,
         colors=final_colors,
         notes=final_notes,
+        crop_left_pct=replacement.crop_left_pct if replacement else 0.0,
+        crop_top_pct=replacement.crop_top_pct if replacement else 0.0,
+        crop_right_pct=replacement.crop_right_pct if replacement else 0.0,
+        crop_bottom_pct=replacement.crop_bottom_pct if replacement else 0.0,
+        padding_pct=replacement.padding_pct if replacement else 0.0,
     )
     if replacement:
         _replace_product_row(path, product)
@@ -411,6 +450,11 @@ def import_internal_shop_hot_materials(
             scene_tags=material.product.scene_tags,
             colors=material.product.colors,
             notes=f"{material.product.notes} Shop: {shop_name.strip()}.{hot_note}",
+            crop_left_pct=material.product.crop_left_pct,
+            crop_top_pct=material.product.crop_top_pct,
+            crop_right_pct=material.product.crop_right_pct,
+            crop_bottom_pct=material.product.crop_bottom_pct,
+            padding_pct=material.product.padding_pct,
         )
         _replace_product_row(product_library_path if product_library_path.is_absolute() else root / product_library_path, product)
         imported.append(InternalImageMaterial(product=product, image_bytes=material.image_bytes))
@@ -463,9 +507,57 @@ def promote_material(
         scene_tags=product.scene_tags,
         colors=product.colors,
         notes=final_notes,
+        crop_left_pct=product.crop_left_pct,
+        crop_top_pct=product.crop_top_pct,
+        crop_right_pct=product.crop_right_pct,
+        crop_bottom_pct=product.crop_bottom_pct,
+        padding_pct=product.padding_pct,
     )
     _replace_product_row(path, promoted)
     return promoted
+
+
+def update_product_image_adjustments(
+    product_library_path: Path,
+    product_id: str,
+    crop_left_pct: float,
+    crop_top_pct: float,
+    crop_right_pct: float,
+    crop_bottom_pct: float,
+    padding_pct: float,
+    project_root: Path | None = None,
+) -> Product:
+    if not product_id.strip():
+        raise ValueError("product_id must not be empty")
+    _validate_adjustment_values(crop_left_pct, crop_top_pct, crop_right_pct, crop_bottom_pct, padding_pct)
+
+    root = project_root or Path.cwd()
+    path = product_library_path if product_library_path.is_absolute() else root / product_library_path
+    products = load_product_library(path)
+    product = next((item for item in products if item.product_id == product_id), None)
+    if product is None:
+        raise ValueError(f"Product not found: {product_id}")
+
+    updated = Product(
+        product_id=product.product_id,
+        name=product.name,
+        category=product.category,
+        price=product.price,
+        image_path=product.image_path,
+        source=product.source,
+        authorization_status=product.authorization_status,
+        style_tags=product.style_tags,
+        scene_tags=product.scene_tags,
+        colors=product.colors,
+        notes=product.notes,
+        crop_left_pct=crop_left_pct,
+        crop_top_pct=crop_top_pct,
+        crop_right_pct=crop_right_pct,
+        crop_bottom_pct=crop_bottom_pct,
+        padding_pct=padding_pct,
+    )
+    _replace_product_row(path, updated)
+    return updated
 
 
 def match_products(
@@ -493,6 +585,36 @@ def match_products(
         matches.sort(key=lambda item: (item.score, -(item.product.price or 0), item.product.name), reverse=True)
         buckets[category] = matches[:limit_per_category]
     return buckets
+
+
+def find_material_gaps(
+    products: list[Product],
+    style: str,
+    scene: str,
+    budget: int | None = None,
+    categories: list[str] | None = None,
+) -> MaterialGapReport:
+    selected_categories = categories or REQUIRED_CATEGORIES
+    matches = match_products(products, style=style, scene=scene, budget=budget, include_internal=False, limit_per_category=5)
+    gaps = []
+    for category in selected_categories:
+        category_matches = matches.get(category, [])
+        real_matches = [match.product for match in category_matches if not match.product.demo]
+        demo_matches = [match.product for match in category_matches if match.product.demo]
+        if real_matches:
+            status = "ready"
+            matched_products = real_matches
+            suggestion = "No action needed."
+        elif demo_matches:
+            status = "demo-only"
+            matched_products = demo_matches
+            suggestion = _add_local_image_suggestion(category, style, scene, replace_product_id=demo_matches[0].product_id)
+        else:
+            status = "missing"
+            matched_products = []
+            suggestion = _add_local_image_suggestion(category, style, scene)
+        gaps.append(MaterialGap(category=category, status=status, matched_products=matched_products, suggestion=suggestion))
+    return MaterialGapReport(style=style, scene=scene, budget=budget, categories=selected_categories, gaps=gaps)
 
 
 def _download_image(url: str, timeout_seconds: int) -> tuple[bytes, str]:
@@ -581,6 +703,11 @@ def _row_to_product(row: dict[str, str]) -> Product:
         scene_tags=_split_tags(row["scene_tags"]),
         colors=_split_tags(row["colors"]),
         notes=row["notes"].strip(),
+        crop_left_pct=_parse_adjustment_float(row.get("crop_left_pct", "")),
+        crop_top_pct=_parse_adjustment_float(row.get("crop_top_pct", "")),
+        crop_right_pct=_parse_adjustment_float(row.get("crop_right_pct", "")),
+        crop_bottom_pct=_parse_adjustment_float(row.get("crop_bottom_pct", "")),
+        padding_pct=_parse_adjustment_float(row.get("padding_pct", "")),
     )
 
 
@@ -592,44 +719,31 @@ def _append_product(path: Path, product: Product) -> None:
         missing = REQUIRED_PRODUCT_COLUMNS - set(reader.fieldnames or [])
         if missing:
             raise ValueError(f"Product library missing columns: {', '.join(sorted(missing))}")
-        fieldnames = list(reader.fieldnames or [])
+        original_fieldnames = list(reader.fieldnames or [])
+        fieldnames = _fieldnames_with_optional_columns(original_fieldnames)
+        rows = list(reader)
 
-    row = {
-        "product_id": product.product_id,
-        "name": product.name,
-        "category": product.category,
-        "price": "" if product.price is None else str(product.price),
-        "image_path": product.image_path,
-        "source": product.source,
-        "authorization_status": product.authorization_status,
-        "style_tags": "|".join(product.style_tags),
-        "scene_tags": "|".join(product.scene_tags),
-        "colors": "|".join(product.colors),
-        "notes": product.notes,
-    }
+    row = _product_to_row(product)
+    if fieldnames != original_fieldnames:
+        rows.append(row)
+        with path.open("w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            for existing in rows:
+                writer.writerow({key: existing.get(key, "") for key in fieldnames})
+        return
+
     with path.open("a", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writerow(row)
+        writer.writerow({key: row.get(key, "") for key in fieldnames})
 
 
 def _replace_product_row(path: Path, product: Product) -> None:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        fieldnames = list(reader.fieldnames or [])
+        fieldnames = _fieldnames_with_optional_columns(list(reader.fieldnames or []))
         rows = list(reader)
-    replacement = {
-        "product_id": product.product_id,
-        "name": product.name,
-        "category": product.category,
-        "price": "" if product.price is None else str(product.price),
-        "image_path": product.image_path,
-        "source": product.source,
-        "authorization_status": product.authorization_status,
-        "style_tags": "|".join(product.style_tags),
-        "scene_tags": "|".join(product.scene_tags),
-        "colors": "|".join(product.colors),
-        "notes": product.notes,
-    }
+    replacement = _product_to_row(product)
     replaced = False
     for index, row in enumerate(rows):
         if row.get("product_id") == product.product_id:
@@ -641,7 +755,37 @@ def _replace_product_row(path: Path, product: Product) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow({key: row.get(key, "") for key in fieldnames})
+
+
+def _product_to_row(product: Product) -> dict[str, str]:
+    return {
+        "product_id": product.product_id,
+        "name": product.name,
+        "category": product.category,
+        "price": "" if product.price is None else str(product.price),
+        "image_path": product.image_path,
+        "source": product.source,
+        "authorization_status": product.authorization_status,
+        "style_tags": "|".join(product.style_tags),
+        "scene_tags": "|".join(product.scene_tags),
+        "colors": "|".join(product.colors),
+        "notes": product.notes,
+        "crop_left_pct": _format_float(product.crop_left_pct),
+        "crop_top_pct": _format_float(product.crop_top_pct),
+        "crop_right_pct": _format_float(product.crop_right_pct),
+        "crop_bottom_pct": _format_float(product.crop_bottom_pct),
+        "padding_pct": _format_float(product.padding_pct),
+    }
+
+
+def _fieldnames_with_optional_columns(fieldnames: list[str]) -> list[str]:
+    result = list(fieldnames)
+    for column in ["crop_left_pct", "crop_top_pct", "crop_right_pct", "crop_bottom_pct", "padding_pct"]:
+        if column not in result:
+            result.append(column)
+    return result
 
 
 def _score_product(product: Product, style: str, scene: str, budget: int | None) -> ProductMatch:
@@ -669,6 +813,32 @@ def _score_product(product: Product, style: str, scene: str, budget: int | None)
     return ProductMatch(product=product, score=score, reasons=reasons)
 
 
+def _add_local_image_suggestion(category: str, style: str, scene: str, replace_product_id: str | None = None) -> str:
+    parts = [
+        "python -m outfit_scout.cli materials add-local-image",
+        "--image data/materials/your-image.png",
+    ]
+    if replace_product_id:
+        parts.extend(["--replace-product-id", replace_product_id])
+    else:
+        parts.extend(["--name", f"Your {category} material", "--category", category])
+    parts.extend(
+        [
+            "--authorization-status",
+            "own",
+            "--style-tags",
+            f'"{style}"',
+            "--scene-tags",
+            f'"{scene}"',
+            "--source",
+            '"self-owned"',
+            "--notes",
+            '"replace with your own or authorized image"',
+        ]
+    )
+    return " ".join(parts)
+
+
 def _matches_tag(query: str, tags: list[str]) -> bool:
     normalized = query.strip().lower()
     return any(normalized == tag.lower() or normalized in tag.lower() or tag.lower() in normalized for tag in tags)
@@ -688,14 +858,25 @@ def _parse_price(value: str) -> int | None:
         return None
 
 
-def _parse_float(value: str) -> float | None:
-    cleaned = value.strip()
+def _parse_float(value: str | None) -> float | None:
+    cleaned = (value or "").strip()
     if not cleaned:
         return None
     try:
         return float(cleaned)
     except ValueError:
         return None
+
+
+def _parse_adjustment_float(value: str) -> float:
+    parsed = _parse_float(value)
+    return 0.0 if parsed is None else parsed
+
+
+def _format_float(value: float) -> str:
+    if value == 0:
+        return ""
+    return f"{value:g}"
 
 
 def _slugify(value: str) -> str:
@@ -806,6 +987,57 @@ def _check_auth_status(issues: list[MaterialCheckIssue], row: dict[str, str], pr
 def _check_tags(issues: list[MaterialCheckIssue], row: dict[str, str], product_id: str, field: str) -> None:
     if not _split_tags(row.get(field, "")):
         issues.append(MaterialCheckIssue("ERROR", product_id, field, f"Missing {field}"))
+
+
+def _check_image_adjustments(issues: list[MaterialCheckIssue], row: dict[str, str], product_id: str) -> None:
+    values = {}
+    for field in ["crop_left_pct", "crop_top_pct", "crop_right_pct", "crop_bottom_pct", "padding_pct"]:
+        raw_value = (row.get(field, "") or "").strip()
+        if not raw_value:
+            values[field] = 0.0
+            continue
+        parsed = _parse_float(raw_value)
+        if parsed is None:
+            issues.append(MaterialCheckIssue("ERROR", product_id, field, f"{field} must be numeric: {raw_value}"))
+            values[field] = 0.0
+            continue
+        values[field] = parsed
+        if parsed < 0 or parsed > 80:
+            issues.append(MaterialCheckIssue("ERROR", product_id, field, f"{field} must be between 0 and 80"))
+
+    if values["crop_left_pct"] + values["crop_right_pct"] >= 95:
+        issues.append(MaterialCheckIssue("ERROR", product_id, "crop_left_pct", "left + right crop must be less than 95"))
+    if values["crop_top_pct"] + values["crop_bottom_pct"] >= 95:
+        issues.append(MaterialCheckIssue("ERROR", product_id, "crop_top_pct", "top + bottom crop must be less than 95"))
+    if values["padding_pct"] > 40:
+        issues.append(MaterialCheckIssue("ERROR", product_id, "padding_pct", "padding_pct must be between 0 and 40"))
+
+
+def _validate_adjustment_values(
+    crop_left_pct: float,
+    crop_top_pct: float,
+    crop_right_pct: float,
+    crop_bottom_pct: float,
+    padding_pct: float,
+) -> None:
+    values = {
+        "crop_left_pct": crop_left_pct,
+        "crop_top_pct": crop_top_pct,
+        "crop_right_pct": crop_right_pct,
+        "crop_bottom_pct": crop_bottom_pct,
+        "padding_pct": padding_pct,
+    }
+    for field, value in values.items():
+        if field == "padding_pct":
+            continue
+        if value < 0 or value > 80:
+            raise ValueError(f"{field} must be between 0 and 80")
+    if crop_left_pct + crop_right_pct >= 95:
+        raise ValueError("left + right crop must be less than 95")
+    if crop_top_pct + crop_bottom_pct >= 95:
+        raise ValueError("top + bottom crop must be less than 95")
+    if padding_pct < 0 or padding_pct > 40:
+        raise ValueError("padding_pct must be between 0 and 40")
 
 
 def _check_publishable_boundary(issues: list[MaterialCheckIssue], product_id: str, auth_status: str) -> None:

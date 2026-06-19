@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from outfit_scout.products import ProductMatch, REQUIRED_CATEGORIES
+from outfit_scout.renderers.board_templates import get_board_template
 
 
 @dataclass(frozen=True)
@@ -24,15 +25,18 @@ def render_board_svg(
     output_root: Path,
     report_date: date | None = None,
     categories: list[str] | None = None,
+    template: str = "split-reference",
+    show_prices: bool = False,
 ) -> RenderedBoard:
+    get_board_template(template)
     report_date = report_date or date.today()
     output_dir = output_root / report_date.isoformat()
     output_dir.mkdir(parents=True, exist_ok=True)
-    file_name = f"board-{_slug(style)}-{_slug(scene)}.svg"
+    file_name = f"board-{_slug(template)}-{_slug(style)}-{_slug(scene)}.svg"
     path = output_dir / file_name
     selected_categories = categories or REQUIRED_CATEGORIES
     selected = _select_products(matches, selected_categories)
-    path.write_text(_render_svg(selected, style, scene, budget, selected_categories), encoding="utf-8")
+    path.write_text(_render_svg(selected, style, scene, budget, selected_categories, template, show_prices), encoding="utf-8")
     return RenderedBoard(path=path, product_count=len(selected), format="svg")
 
 
@@ -44,15 +48,18 @@ def render_board_html(
     output_root: Path,
     report_date: date | None = None,
     categories: list[str] | None = None,
+    template: str = "split-reference",
+    show_prices: bool = False,
 ) -> RenderedBoard:
+    get_board_template(template)
     report_date = report_date or date.today()
     output_dir = output_root / report_date.isoformat()
     output_dir.mkdir(parents=True, exist_ok=True)
-    file_name = f"board-{_slug(style)}-{_slug(scene)}.html"
+    file_name = f"board-{_slug(template)}-{_slug(style)}-{_slug(scene)}.html"
     path = output_dir / file_name
     selected_categories = categories or REQUIRED_CATEGORIES
     selected = _select_products(matches, selected_categories)
-    svg = _render_svg(selected, style, scene, budget, selected_categories)
+    svg = _render_svg(selected, style, scene, budget, selected_categories, template, show_prices)
     path.write_text(_render_html(svg, style, scene), encoding="utf-8")
     return RenderedBoard(path=path, product_count=len(selected), format="html")
 
@@ -66,18 +73,27 @@ def _select_products(matches: dict[str, list[ProductMatch]], categories: list[st
     return selected
 
 
-def _render_svg(products: list[ProductMatch], style: str, scene: str, budget: int | None, categories: list[str]) -> str:
+def _render_svg(
+    products: list[ProductMatch],
+    style: str,
+    scene: str,
+    budget: int | None,
+    categories: list[str],
+    template: str,
+    show_prices: bool,
+) -> str:
     width = 1080
     height = 1350
     budget_text = f"{budget}元内" if budget else "预算待筛"
-    title = f"{scene}{style}"
+    title = f"{scene} / {style}"
     subtitle = "一套照着买"
+    template_label = get_board_template(template).label
     preview = _outfit_preview(products, categories)
     list_items = []
     item_gap = 164 if len(categories) <= 4 else 158
     for index, category in enumerate(categories):
         match = next((item for item in products if item.product.category == category), None)
-        list_items.append(_product_list_item(674, 282 + index * item_gap, 326, 136, match, index + 1, category))
+        list_items.append(_product_list_item(674, 282 + index * item_gap, 326, 136, match, index + 1, category, show_prices))
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
   <defs>
@@ -88,10 +104,11 @@ def _render_svg(products: list[ProductMatch], style: str, scene: str, budget: in
   <rect width="1080" height="1350" fill="#f5f4ef"/>
   <rect x="42" y="42" width="996" height="1266" rx="10" fill="#ffffff" stroke="#d8d3c6" stroke-width="2" filter="url(#softShadow)"/>
   <text x="74" y="102" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="800" fill="#6d6a62">OUTFIT BOARD</text>
-  <text x="74" y="166" font-family="Microsoft YaHei, Arial, sans-serif" font-size="58" font-weight="900" fill="#20201d">{escape(_clip(title, 14))}</text>
+  <text x="74" y="166" font-family="Microsoft YaHei, Arial, sans-serif" font-size="58" font-weight="900" fill="#20201d">{escape(_clip(title, 18))}</text>
   <text x="76" y="214" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" fill="#69665f">{escape(budget_text)} / 白底商品清单 / 发布前确认价格和授权</text>
   <rect x="796" y="86" width="204" height="76" rx="6" fill="#20201d"/>
   <text x="898" y="134" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="800" fill="#fffef8">{escape(subtitle)}</text>
+  <text x="796" y="188" font-family="Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="800" fill="#77736a">{escape(template_label)}</text>
   <rect x="70" y="260" width="574" height="842" rx="8" fill="#fbfaf6" stroke="#d8d3c6" stroke-width="2"/>
   <text x="100" y="314" font-family="Microsoft YaHei, Arial, sans-serif" font-size="26" font-weight="800" fill="#20201d">完整搭配预览</text>
   <text x="100" y="352" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" fill="#77736a">用本地商品图模拟上身组合，不使用平台图发布</text>
@@ -182,19 +199,31 @@ def _preview_item(slot: tuple[int, int, int, int, str], match: ProductMatch | No
   </g>"""
 
 
-def _product_list_item(x: int, y: int, width: int, height: int, match: ProductMatch | None, index: int, category: str) -> str:
+def _product_list_item(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    match: ProductMatch | None,
+    index: int,
+    category: str,
+    show_prices: bool,
+) -> str:
     if match:
         product = match.product
-        label = _clip(product.name, 11)
+        label_lines = _name_lines(product.name)
         price = f"{product.price}元" if product.price is not None else "价格待填"
         status = "可发布" if product.publishable else "仅内部参考"
         if product.demo:
             status = "demo待替换"
+        detail = f"{price} / {status}" if show_prices else status
         image_href = _image_href(product.image_path)
     else:
+        label_lines = (_category_label(category), "")
         label = f"{_category_label(category)}待匹配"
         price = "价格待填"
         status = "待补素材"
+        detail = f"{price} / {status}" if show_prices else status
         image_href = None
 
     thumb_size = 94
@@ -209,8 +238,9 @@ def _product_list_item(x: int, y: int, width: int, height: int, match: ProductMa
     <rect x="{x + 16}" y="{y + 20}" width="{thumb_size + 4}" height="{thumb_size + 4}" rx="6" fill="#efede6"/>
     {image_content}
     <text x="{x + 130}" y="{y + 42}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="800" fill="#77736a">{index}. {escape(_category_label(category))}</text>
-    <text x="{x + 130}" y="{y + 78}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" font-weight="900" fill="#20201d">{escape(label)}</text>
-    <text x="{x + 130}" y="{y + 112}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" fill="#68645c">{escape(price)} / {escape(status)}</text>
+    <text x="{x + 130}" y="{y + 74}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="23" font-weight="900" fill="#20201d">{escape(label_lines[0])}</text>
+    {_second_name_line(x + 130, y + 102, label_lines[1])}
+    <text x="{x + 130}" y="{y + (126 if label_lines[1] else 108)}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#68645c">{escape(detail)}</text>
   </g>
 """
 
@@ -227,6 +257,29 @@ def _image_href(image_path: str) -> str | None:
 def _slug(value: str) -> str:
     cleaned = "".join(char.lower() if char.isalnum() else "-" for char in value.strip())
     return "-".join(part for part in cleaned.split("-") if part) or "board"
+
+
+def _name_lines(value: str, line_chars: int = 15) -> tuple[str, str]:
+    cleaned = value.strip()
+    if len(cleaned) <= line_chars:
+        return cleaned, ""
+    break_at = cleaned.rfind(" ", 0, min(line_chars, len(cleaned) - 1) + 1)
+    if break_at < 5:
+        break_at = line_chars
+    first = cleaned[:break_at].strip()
+    second = cleaned[break_at:].strip()
+    if len(second) > line_chars:
+        second = _clip(second, line_chars)
+    return first, second
+
+
+def _second_name_line(x: int, y: int, value: str) -> str:
+    if not value:
+        return ""
+    return (
+        f'<text x="{x}" y="{y}" font-family="Microsoft YaHei, Arial, sans-serif" '
+        f'font-size="23" font-weight="900" fill="#20201d">{escape(value)}</text>'
+    )
 
 
 def _clip(value: str, max_chars: int) -> str:

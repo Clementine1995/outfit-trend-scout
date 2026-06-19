@@ -16,11 +16,13 @@ def main() -> int:
         matches = match_products(products, style="Clean fit", scene="通勤", budget=300)
         rendered = render_board_svg(matches, style="Clean fit", scene="通勤", budget=300, output_root=root / "outputs")
         assert rendered.path.exists()
+        assert "split-reference" in rendered.path.name
         assert rendered.product_count >= 4
         content = rendered.path.read_text(encoding="utf-8")
         assert "<svg" in content
         assert "300元内 / 白底商品清单" in content
         assert "OUTFIT BOARD" in content
+        assert "SPLIT REFERENCE" in content
         assert "完整搭配预览" in content
         assert "单品拆解" in content
         assert "白色宽松衬衫" in content
@@ -42,9 +44,12 @@ def main() -> int:
             budget=300,
             output_root=root / "outputs",
             categories=["top", "bottom"],
+            template="two-piece",
         )
         compact_content = compact.path.read_text(encoding="utf-8")
+        assert "two-piece" in compact.path.name
         assert compact.product_count == 2
+        assert "TWO PIECE" in compact_content
         assert "本次展示：上衣 / 下装" in compact_content
         assert "鞋待匹配" not in compact_content
         assert "包待匹配" not in compact_content

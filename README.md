@@ -29,14 +29,18 @@ Completed:
   runtime dependencies at zero.
 - The board template uses a left-side outfit preview plus a right-side product
   breakdown, so missing categories and demo placeholders are visible.
+- PNG boards now use a lighter product-breakdown style: product images are
+  auto-cropped against white margins, prices are hidden by default, and the
+  right side uses simple category/name labels instead of dense item details.
 - Material library hardening: `materials check/list/add-internal-image/
   add-local-image/import-shop-internal/promote`, plus a default material gate
   before rendering.
 
 Current local demo material state:
 
-- `data/product_library.csv` has 5 demo rows.
-- 4 rows are publishable by default.
+- `data/product_library.csv` has 7 local material rows in the current working
+  library.
+- 6 rows are publishable by default.
 - `demo-hair-clip` is `internal`, so it is excluded from publishable matching
   unless `--include-internal` is explicit.
 - `materials check` is expected to report `ERROR=0` with the demo data, plus
@@ -49,7 +53,7 @@ Current local demo material state:
 Use PowerShell from the repository root:
 
 ```powershell
-cd F:\codex-project\outfit-trend-scout
+cd E:\workspace\outfit-trend-scout
 $env:PYTHONPATH = "src"
 ```
 
@@ -106,6 +110,7 @@ Inspect and validate the local material library:
 ```powershell
 python -m outfit_scout.cli materials check
 python -m outfit_scout.cli materials list --publishable-only
+python -m outfit_scout.cli materials gaps --style "Clean fit" --scene "your scene" --budget 300
 ```
 
 Replace a demo row with a local self-owned or authorized image:
@@ -126,20 +131,48 @@ Render a board draft:
 python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300
 python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png
 python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png --categories top,bottom
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --template two-piece
+python -m outfit_scout.cli render-board --style "Clean fit" --scene "your scene" --budget 300 --format png --show-prices
 ```
 
 `render-board` runs `materials check` first by default. It stops on material
 errors, allows non-publishable warnings, and excludes internal materials unless
 `--include-internal` is set.
 
+Prices are hidden in board drafts by default because reference templates often
+use the product image and category as the primary visual signal. Use
+`--show-prices` only when the price fields are intentionally part of the board.
+
+AI-generated images can help as local mood backgrounds, texture, or atmosphere
+references, but they should not be presented as real try-on photos or product
+evidence.
+
 Use `--categories` to customize the board structure for lighter outfits. Valid
 categories are `top,bottom,shoes,bag,accessory`; omit categories that do not
 belong in the current outfit.
+
+Use `--template` to choose the board layout. Current templates:
+
+- `list-basic`: white-background product list baseline.
+- `split-reference`: default left preview plus right product breakdown.
+- `two-piece`: compact top + bottom board; defaults to `top,bottom` when
+  `--categories` is omitted.
+- `full-outfit`: full top, bottom, shoes, bag, and accessory board baseline.
 
 ## Material Workflow
 
 The publishable material boundary is controlled by
 `data/product_library.csv`.
+
+Product image presentation can be adjusted per row with optional metadata:
+
+- `crop_left_pct`, `crop_top_pct`, `crop_right_pct`, `crop_bottom_pct`: percent
+  trimmed from each side of the source image before rendering.
+- `padding_pct`: extra padding inside the board slot after cropping.
+
+Leave these fields blank for the default auto white-margin crop. Fill them when
+the source image contains built-in labels, brand text, bottom strips, or other
+non-product layout elements that the renderer should not guess about.
 
 Important rules:
 
@@ -162,6 +195,32 @@ Add a local image as internal reference or as publishable material:
 python -m outfit_scout.cli materials add-local-image --image data/materials/reference-shirt.jpg --name "Shop reference shirt" --category top --style-tags "Clean fit" --scene-tags "通勤" --authorization-status internal --notes "reference only"
 python -m outfit_scout.cli materials add-local-image --image data/materials/my-owned-shirt.png --name "Owned white jacket" --category top --style-tags "Clean fit" --scene-tags "通勤" --authorization-status own --source "self-owned"
 ```
+
+Find material gaps before real publishing:
+
+```powershell
+python -m outfit_scout.cli materials gaps --style "Clean fit" --scene "通勤" --budget 300 --categories top,bottom,shoes
+```
+
+`materials gaps` treats demo rows as gaps. It reports whether each category is
+`ready`, `demo-only`, or `missing`, and prints the next `materials
+add-local-image` command to run.
+
+Preview and save product image crop metadata:
+
+```powershell
+python -m outfit_scout.cli materials preview-crop --product-id demo-straight-pants --crop 24,16,34,18 --padding 2
+python -m outfit_scout.cli materials set-crop --product-id demo-straight-pants --crop 24,16,34,18 --padding 2
+python -m outfit_scout.cli materials crop-review --publishable-only --limit 10
+```
+
+`preview-crop` writes a side-by-side original/adjusted preview PNG under
+`outputs/YYYY-MM-DD/` without changing the CSV. `set-crop` writes the selected
+values into `data/product_library.csv`.
+
+`crop-review` renders saved crop/padding previews for multiple rows without
+editing the CSV. Use `--category`, repeated `--product-id`, `--publishable-only`,
+and `--limit` to keep the review batch small.
 
 Import a manually prepared shop hot-product CSV as internal reference:
 
@@ -187,7 +246,11 @@ python scripts\verify_step6.py
 python scripts\verify_step7.py
 python scripts\verify_materials_check.py
 python scripts\verify_materials_list.py
+python scripts\verify_materials_gaps.py
+python scripts\verify_materials_crop_preview.py
+python scripts\verify_materials_crop_review.py
 python scripts\verify_materials_local_image.py
+python scripts\verify_render_templates.py
 python scripts\verify_render_material_gate.py
 python scripts\verify_stage2_render.py
 python scripts\verify_stage2_png.py
@@ -205,10 +268,14 @@ python scripts\verify_step6.py
 python scripts\verify_step7.py
 python scripts\verify_materials_check.py
 python scripts\verify_materials_list.py
+python scripts\verify_materials_gaps.py
+python scripts\verify_materials_crop_preview.py
+python scripts\verify_materials_crop_review.py
 python scripts\verify_materials_internal_image.py
 python scripts\verify_materials_local_image.py
 python scripts\verify_materials_shop_import.py
 python scripts\verify_materials_promote.py
+python scripts\verify_render_templates.py
 python scripts\verify_render_material_gate.py
 python scripts\verify_stage2_render.py
 python scripts\verify_stage2_png.py
@@ -226,10 +293,13 @@ Do not commit these unless intentionally sanitized or explicitly requested:
 ## Next Suggested Work
 
 See `NEXT_STEPS.md` for the current continuation checklist.
+See `PHASE_2_TEMPLATE_RENDERING.md` for the reference-inspired template
+rendering plan.
 
 Top priorities:
 
-- Add explicit multi-template rendering with `--template`.
+- Improve visual differences between the current `list-basic`,
+  `split-reference`, `two-piece`, and `full-outfit` template baselines.
 - Rebuild good online template references as original local templates.
 - Replace demo rows with real self-owned or authorized product materials.
 - Improve product-image placement and missing-material guidance.

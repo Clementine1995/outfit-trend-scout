@@ -1,6 +1,8 @@
-product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes
-demo-clean-shirt,白色宽松衬衫,top,89,data/materials/demo-clean-shirt.png,manual-demo,usable,Clean fit|通勤穿搭,通勤|上课,白色,Demo row; replace with authorized product image
-demo-straight-pants,高腰直筒裤,bottom,99,data/materials/demo-straight-pants.png,manual-demo,usable,Clean fit|小个子显高,通勤|日常,黑色,Demo row; replace with authorized product image
-demo-loafers,厚底乐福鞋,shoes,79,data/materials/demo-loafers.png,manual-demo,usable,小个子显高|极简通勤,通勤|约会,黑色,Demo row; replace with authorized product image
-demo-tote-bag,简约托特包,bag,69,data/materials/demo-tote-bag.png,manual-demo,usable,Clean fit|知识分子风,通勤|上课,米白,Demo row; replace with authorized product image
-demo-hair-clip,银色发夹,accessory,19,data/materials/demo-hair-clip.png,manual-demo,internal,Clean fit|基础配色,日常|约会,银色,Internal reference only
+﻿product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes,crop_left_pct,crop_top_pct,crop_right_pct,crop_bottom_pct,padding_pct
+demo-clean-shirt,Black logo tee,top,89,data/materials/local/demo-clean-shirt.png,assets/internal-use,usable,Clean fit|通勤穿搭,通勤|上课,黑色,internal product material: black tee Replaced demo-clean-shirt.,,,,,3
+demo-straight-pants,Beige cargo pants,bottom,99,data/materials/local/demo-straight-pants.png,assets/internal-use,usable,Clean fit|小个子显高,通勤|日常,杏色,internal product material: beige cargo pants Replaced demo-straight-pants.,24,16,34,18,2
+demo-loafers,White low-top sneakers,shoes,79,data/materials/local/demo-loafers.png,assets/internal-use,usable,小个子显高|极简通勤,通勤|约会,白色|黑色,internal product material: white low-top sneakers Replaced demo-loafers.,8,34,8,34,2
+demo-tote-bag,Black crossbody bag,bag,69,data/materials/local/demo-tote-bag.png,assets/internal-use,usable,Clean fit|知识分子风,通勤|上课,黑色,internal product material: black crossbody bag Replaced demo-tote-bag.,22,28,22,30,2
+demo-hair-clip,银色发夹,accessory,19,data/materials/demo-hair-clip.png,manual-demo,internal,Clean fit|基础配色,日常|约会,银色,Internal reference only,,,,,
+usable-white-logo-tee-back,White logo tee back,top,,data/materials/local/usable-white-logo-tee-back.png,assets/internal-use,usable,Clean fit|休闲,通勤|日常,白色,internal product material: white tee back,,,,,3
+usable-black-cat-necklace,Black cat necklace,accessory,29,data/materials/local/usable-black-cat-necklace.png,assets/internal-use,usable,Clean fit|基础配色|休闲,通勤|日常,黑色|银色,internal product material: black cat necklace,18,,18,,2

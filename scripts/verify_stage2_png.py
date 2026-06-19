@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import struct
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from outfit_scout.config import ensure_default_project_files
@@ -17,8 +18,37 @@ def main() -> int:
         matches = match_products(products, style="Clean fit", scene="通勤", budget=300)
         png = render_board_png(matches, style="Clean fit", scene="通勤", budget=300, output_root=root / "outputs")
         assert png.path.exists()
+        assert "split-reference" in png.path.name
         assert png.path.stat().st_size > 1000
         assert _png_dimensions(png.path) == (1080, 1350)
+
+        two_piece = render_board_png(
+            matches,
+            style="Clean fit",
+            scene="通勤",
+            budget=300,
+            output_root=root / "outputs",
+            categories=["top", "bottom"],
+            template="two-piece",
+        )
+        assert two_piece.path.exists()
+        assert "two-piece" in two_piece.path.name
+        assert two_piece.product_count == 2
+        assert two_piece.path.stat().st_size > 1000
+        assert _png_dimensions(two_piece.path) == (1080, 1350)
+
+        priced = render_board_png(
+            matches,
+            style="Clean fit",
+            scene="通勤",
+            budget=300,
+            output_root=root / "outputs",
+            report_date=date(2026, 1, 2),
+            show_prices=True,
+        )
+        assert priced.path.exists()
+        assert priced.path.stat().st_size > 1000
+        assert _png_dimensions(priced.path) == (1080, 1350)
 
     print("Stage 2 PNG verification passed: Windows System.Drawing export")
     return 0

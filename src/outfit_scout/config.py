@@ -78,7 +78,7 @@ keywords:
 """
 
 
-DEFAULT_PRODUCT_LIBRARY = """product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes
+DEFAULT_PRODUCT_LIBRARY = """product_id,name,category,price,image_path,source,authorization_status,style_tags,scene_tags,colors,notes,crop_left_pct,crop_top_pct,crop_right_pct,crop_bottom_pct,padding_pct
 demo-clean-shirt,白色宽松衬衫,top,89,data/materials/demo-clean-shirt.png,manual-demo,usable,Clean fit|通勤穿搭,通勤|上课,白色,Demo row; replace with authorized product image
 demo-straight-pants,高腰直筒裤,bottom,99,data/materials/demo-straight-pants.png,manual-demo,usable,Clean fit|小个子显高,通勤|日常,黑色,Demo row; replace with authorized product image
 demo-loafers,厚底乐福鞋,shoes,79,data/materials/demo-loafers.png,manual-demo,usable,小个子显高|极简通勤,通勤|约会,黑色,Demo row; replace with authorized product image

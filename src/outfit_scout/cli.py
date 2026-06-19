@@ -14,14 +14,17 @@ from outfit_scout.products import (
     Product,
     add_internal_image_material,
     add_local_image_material,
+    find_material_gaps,
     import_internal_shop_hot_materials,
     load_product_library,
     match_products,
     promote_material,
+    update_product_image_adjustments,
     validate_product_library,
 )
-from outfit_scout.renderers.board_png_renderer import render_board_png
+from outfit_scout.renderers.board_png_renderer import render_board_png, render_product_crop_preview
 from outfit_scout.renderers.board_svg_renderer import render_board_html, render_board_svg
+from outfit_scout.renderers.board_templates import VALID_BOARD_TEMPLATES, get_board_template
 from outfit_scout.storage import list_recent_trends, list_trends, save_trends
 from outfit_scout.styles import load_style_library
 
@@ -111,6 +114,66 @@ def build_parser() -> argparse.ArgumentParser:
     )
     list_materials_parser.add_argument("--limit", type=int, default=50, help="Maximum rows to show.")
     list_materials_parser.set_defaults(func=handle_materials_list)
+    gaps_parser = materials_subparsers.add_parser("gaps", help="Show publishable non-demo material gaps for a board.")
+    gaps_parser.add_argument("--style", required=True, help="Style name or tag, such as Clean fit.")
+    gaps_parser.add_argument("--scene", required=True, help="Scene tag, such as 通勤.")
+    gaps_parser.add_argument("--budget", type=int, help="Optional total budget hint in CNY.")
+    gaps_parser.add_argument(
+        "--categories",
+        default=",".join(REQUIRED_CATEGORIES),
+        help="Comma-separated categories to inspect, e.g. top,bottom or top,bottom,shoes.",
+    )
+    gaps_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    gaps_parser.set_defaults(func=handle_materials_gaps)
+    preview_crop_parser = materials_subparsers.add_parser("preview-crop", help="Render a single-product crop preview without editing CSV.")
+    preview_crop_parser.add_argument("--product-id", required=True, help="Product ID to preview.")
+    preview_crop_parser.add_argument("--crop", help="Temporary crop as left,top,right,bottom percentages.")
+    preview_crop_parser.add_argument("--padding", type=float, help="Temporary padding percentage.")
+    preview_crop_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    preview_crop_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
+    preview_crop_parser.set_defaults(func=handle_materials_preview_crop)
+    crop_review_parser = materials_subparsers.add_parser(
+        "crop-review",
+        help="Render crop previews for multiple product rows without editing CSV.",
+    )
+    crop_review_parser.add_argument(
+        "--product-id",
+        action="append",
+        default=[],
+        help="Product ID to preview. Repeat to review specific rows.",
+    )
+    crop_review_parser.add_argument("--category", choices=REQUIRED_CATEGORIES, help="Filter by product category.")
+    crop_review_parser.add_argument(
+        "--publishable-only",
+        action="store_true",
+        help="Only review materials that can enter default publishable matching.",
+    )
+    crop_review_parser.add_argument("--limit", type=int, default=20, help="Maximum previews to render.")
+    crop_review_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    crop_review_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
+    crop_review_parser.set_defaults(func=handle_materials_crop_review)
+    set_crop_parser = materials_subparsers.add_parser("set-crop", help="Save crop and padding metadata for a product row.")
+    set_crop_parser.add_argument("--product-id", required=True, help="Product ID to update.")
+    set_crop_parser.add_argument("--crop", required=True, help="Crop as left,top,right,bottom percentages.")
+    set_crop_parser.add_argument("--padding", type=float, default=0.0, help="Padding percentage.")
+    set_crop_parser.add_argument(
+        "--product-library",
+        default=str(DEFAULT_PRODUCT_LIBRARY_PATH),
+        help="CSV product library path.",
+    )
+    set_crop_parser.set_defaults(func=handle_materials_set_crop)
     add_internal_parser = materials_subparsers.add_parser(
         "add-internal-image",
         help="Download a direct image URL into the internal-reference material library.",
@@ -223,8 +286,14 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="Output directory path.")
     render_parser.add_argument("--include-internal", action="store_true", help="Include internal-reference materials.")
     render_parser.add_argument(
+        "--template",
+        choices=VALID_BOARD_TEMPLATES,
+        default="split-reference",
+        help="Board layout template.",
+    )
+    render_parser.add_argument(
         "--categories",
-        default=",".join(REQUIRED_CATEGORIES),
+        default=None,
         help="Comma-separated categories to render, e.g. top,bottom or top,bottom,shoes.",
     )
     render_parser.add_argument(
@@ -236,7 +305,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--format",
         choices=["svg", "html", "png", "all"],
         default="all",
-        help="Draft output format. PNG uses a local headless browser when available.",
+        help="Draft output format. PNG uses Windows System.Drawing.",
+    )
+    render_parser.add_argument(
+        "--show-prices",
+        action="store_true",
+        help="Show product prices in board drafts. Prices are hidden by default.",
     )
     render_parser.set_defaults(func=handle_render_board)
 
@@ -439,6 +513,96 @@ def handle_materials_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def handle_materials_gaps(args: argparse.Namespace) -> int:
+    categories = _parse_categories(args.categories)
+    products = load_product_library(Path(args.product_library))
+    report = find_material_gaps(products, style=args.style, scene=args.scene, budget=args.budget, categories=categories)
+    print(f"Material gaps for style={report.style}, scene={report.scene}, budget={report.budget or 'N/A'}")
+    print(f"Product library: {args.product_library}")
+    print(f"Categories: {', '.join(report.categories)}")
+    for gap in report.gaps:
+        print(f"\n[{gap.category}] {gap.status}")
+        if gap.matched_products:
+            for product in gap.matched_products:
+                demo_note = " | demo placeholder" if product.demo else ""
+                print(f"  - {product.product_id} | {product.name} | auth={product.authorization_status}{demo_note}")
+        print(f"  next: {gap.suggestion}")
+    if report.ready:
+        print("\nResult: publishable non-demo materials are ready for these categories.")
+        return 0
+    print("\nResult: add or replace the listed materials before real publishing.")
+    return 0
+
+
+def handle_materials_preview_crop(args: argparse.Namespace) -> int:
+    products = load_product_library(Path(args.product_library))
+    product = _find_product_by_id(products, args.product_id)
+    crop = _parse_crop(args.crop) if args.crop else None
+    padding = _parse_padding(args.padding) if args.padding is not None else None
+    preview = render_product_crop_preview(
+        product,
+        output_root=Path(args.output_dir),
+        crop_left_pct=crop[0] if crop else None,
+        crop_top_pct=crop[1] if crop else None,
+        crop_right_pct=crop[2] if crop else None,
+        crop_bottom_pct=crop[3] if crop else None,
+        padding_pct=padding,
+    )
+    current_crop = crop or (product.crop_left_pct, product.crop_top_pct, product.crop_right_pct, product.crop_bottom_pct)
+    current_padding = product.padding_pct if padding is None else padding
+    print(f"Crop preview: {preview.path}")
+    print(f"Product: {product.product_id} | {product.name}")
+    print(f"Crop L/T/R/B: {_format_crop(current_crop)} | padding={current_padding:g}")
+    print("CSV unchanged. Use `materials set-crop` to save these values.")
+    return 0
+
+
+def handle_materials_crop_review(args: argparse.Namespace) -> int:
+    if args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+
+    products = load_product_library(Path(args.product_library))
+    selected = _select_crop_review_products(
+        products,
+        product_ids=args.product_id,
+        category=args.category,
+        publishable_only=args.publishable_only,
+        limit=args.limit,
+    )
+    print(f"Crop review: {args.product_library}")
+    print(f"Rows selected: {len(selected)} of {len(products)} total")
+    if not selected:
+        print("No materials matched the crop review filters.")
+        return 0
+
+    for product in selected:
+        preview = render_product_crop_preview(product, output_root=Path(args.output_dir))
+        print(f"- {product.product_id} | {product.category} | {product.name}")
+        print(f"  crop: {_format_crop((product.crop_left_pct, product.crop_top_pct, product.crop_right_pct, product.crop_bottom_pct))} | padding={product.padding_pct:g}")
+        print(f"  preview: {preview.path}")
+    print("CSV unchanged. Use `materials set-crop` to save adjusted values after reviewing previews.")
+    return 0
+
+
+def handle_materials_set_crop(args: argparse.Namespace) -> int:
+    crop = _parse_crop(args.crop)
+    padding = _parse_padding(args.padding)
+    updated = update_product_image_adjustments(
+        product_library_path=Path(args.product_library),
+        product_id=args.product_id,
+        crop_left_pct=crop[0],
+        crop_top_pct=crop[1],
+        crop_right_pct=crop[2],
+        crop_bottom_pct=crop[3],
+        padding_pct=padding,
+    )
+    print(f"Updated crop metadata: {updated.product_id}")
+    print(f"Crop L/T/R/B: {_format_crop((updated.crop_left_pct, updated.crop_top_pct, updated.crop_right_pct, updated.crop_bottom_pct))}")
+    print(f"Padding: {updated.padding_pct:g}")
+    print("Next: run `python -m outfit_scout.cli materials check`, then `materials preview-crop` or `render-board`.")
+    return 0
+
+
 def handle_materials_add_internal_image(args: argparse.Namespace) -> int:
     urls = _load_plain_urls(args.url, args.url_file)
     if not urls:
@@ -565,7 +729,7 @@ def handle_materials_promote(args: argparse.Namespace) -> int:
 
 
 def handle_render_board(args: argparse.Namespace) -> int:
-    categories = _parse_categories(args.categories)
+    categories = _categories_for_template(args.template, args.categories)
     if not args.skip_material_check:
         gate_exit = _run_render_material_gate(Path(args.product_library), Path.cwd(), args.include_internal)
         if gate_exit != 0:
@@ -583,17 +747,52 @@ def handle_render_board(args: argparse.Namespace) -> int:
     missing_categories = [category for category in categories if not matches.get(category)]
     if missing_categories:
         print(f"[WARN] Render has no matched products for categories: {', '.join(missing_categories)}")
+        print(
+            "Next: run "
+            f"`python -m outfit_scout.cli materials gaps --style \"{args.style}\" --scene \"{args.scene}\" "
+            f"--categories {','.join(categories)}`"
+        )
+    print(f"Render template: {args.template}")
     print(f"Render categories: {', '.join(categories)}")
     rendered_boards = []
     svg_board = None
     if args.format in {"svg", "png", "all"}:
-        svg_board = render_board_svg(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories)
+        svg_board = render_board_svg(
+            matches,
+            args.style,
+            args.scene,
+            args.budget,
+            Path(args.output_dir),
+            categories=categories,
+            template=args.template,
+            show_prices=args.show_prices,
+        )
         if args.format in {"svg", "all"}:
             rendered_boards.append(svg_board)
     if args.format in {"html", "all"}:
-        rendered_boards.append(render_board_html(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories))
+        rendered_boards.append(
+            render_board_html(
+                matches,
+                args.style,
+                args.scene,
+                args.budget,
+                Path(args.output_dir),
+                categories=categories,
+                template=args.template,
+                show_prices=args.show_prices,
+            )
+        )
     if args.format in {"png", "all"} and svg_board is not None:
-        png = render_board_png(matches, args.style, args.scene, args.budget, Path(args.output_dir), categories=categories)
+        png = render_board_png(
+            matches,
+            args.style,
+            args.scene,
+            args.budget,
+            Path(args.output_dir),
+            categories=categories,
+            template=args.template,
+            show_prices=args.show_prices,
+        )
         print(f"Board PNG: {png.path}")
         print("PNG renderer: Windows System.Drawing")
 
@@ -680,6 +879,67 @@ def _format_metrics(likes: int | None, favorites: int | None, comments: int | No
         f"favorites={favorites if favorites is not None else 'N/A'}, "
         f"comments={comments if comments is not None else 'N/A'}"
     )
+
+
+def _categories_for_template(template: str, value: str | None) -> list[str]:
+    if value:
+        return _parse_categories(value)
+    return list(get_board_template(template).default_categories)
+
+
+def _find_product_by_id(products: list[Product], product_id: str) -> Product:
+    product = next((item for item in products if item.product_id == product_id), None)
+    if product is None:
+        raise ValueError(f"Product not found: {product_id}")
+    return product
+
+
+def _select_crop_review_products(
+    products: list[Product],
+    product_ids: list[str],
+    category: str | None,
+    publishable_only: bool,
+    limit: int,
+) -> list[Product]:
+    selected = products
+    if product_ids:
+        requested = []
+        for product_id in product_ids:
+            requested.append(_find_product_by_id(products, product_id))
+        selected = requested
+    if category:
+        selected = [product for product in selected if product.category == category]
+    if publishable_only:
+        selected = [product for product in selected if product.publishable]
+    return selected[:limit]
+
+
+def _parse_crop(value: str) -> tuple[float, float, float, float]:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) != 4:
+        raise ValueError("--crop must contain four comma-separated numbers: left,top,right,bottom")
+    try:
+        crop = tuple(float(part) for part in parts)
+    except ValueError as exc:
+        raise ValueError("--crop values must be numeric") from exc
+    left, top, right, bottom = crop
+    if any(part < 0 or part > 80 for part in crop):
+        raise ValueError("--crop values must be between 0 and 80")
+    if left + right >= 95:
+        raise ValueError("--crop left + right must be less than 95")
+    if top + bottom >= 95:
+        raise ValueError("--crop top + bottom must be less than 95")
+    return left, top, right, bottom
+
+
+def _parse_padding(value: float) -> float:
+    if value < 0 or value > 40:
+        raise ValueError("--padding must be between 0 and 40")
+    return value
+
+
+def _format_crop(crop: tuple[float, float, float, float]) -> str:
+    return ",".join(f"{part:g}" for part in crop)
 
 
 def _parse_categories(value: str) -> list[str]:
