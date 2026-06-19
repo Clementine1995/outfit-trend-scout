@@ -82,6 +82,9 @@ def _render_svg(
     template: str,
     show_prices: bool,
 ) -> str:
+    if template == "single-outfit-card":
+        return _render_single_outfit_card_svg(products, style, scene, budget, categories, show_prices)
+
     width = 1080
     height = 1350
     budget_text = f"{budget}元内" if budget else "预算待筛"
@@ -120,6 +123,129 @@ def _render_svg(
   <text x="102" y="1187" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="800" fill="#fffef8">搜索词：{escape(style)} / {escape(scene)} / 一套照着买 / 授权素材</text>
   <text x="76" y="1266" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#85827a">不使用平台博主图；不把 AI 真人图包装成真实试穿；价格和品牌发布前人工确认。</text>
 </svg>
+"""
+
+
+def _render_single_outfit_card_svg(
+    products: list[ProductMatch],
+    style: str,
+    scene: str,
+    budget: int | None,
+    categories: list[str],
+    show_prices: bool,
+) -> str:
+    width = 1080
+    height = 1350
+    title = _clip(f"{scene} / {style}", 18)
+    budget_text = f"Budget {budget}" if budget else "Budget optional"
+    formula = " + ".join(_category_title(category) for category in categories[:3])
+    preview = _single_card_preview(products, categories)
+    cards = []
+    card_slots = [(92, 860), (368, 860), (644, 860), (92, 1062), (368, 1062)]
+    for index, category in enumerate(categories[: len(card_slots)]):
+        match = next((item for item in products if item.product.category == category), None)
+        x, y = card_slots[index]
+        cards.append(_single_card_product(x, y, 244, 154, match, category, show_prices))
+
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+  <defs>
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#2b211f" flood-opacity="0.14"/>
+    </filter>
+  </defs>
+  <rect width="1080" height="1350" fill="#ead7d0"/>
+  <rect x="42" y="42" width="996" height="1266" rx="18" fill="#fffaf4" stroke="#d7bdb3" stroke-width="2" filter="url(#cardShadow)"/>
+  <text x="92" y="112" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="800" fill="#9a6860">OUTFIT FORMULA</text>
+  <text x="92" y="184" font-family="Microsoft YaHei, Arial, sans-serif" font-size="60" font-weight="900" fill="#261f1d">{escape(title)}</text>
+  <text x="94" y="232" font-family="Microsoft YaHei, Arial, sans-serif" font-size="25" fill="#7c625b">{escape(formula)} / local materials only</text>
+  <rect x="780" y="92" width="196" height="70" rx="35" fill="#261f1d"/>
+  <text x="878" y="137" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" font-weight="800" fill="#fffaf4">{escape(budget_text)}</text>
+  <rect x="92" y="292" width="548" height="500" rx="18" fill="#f7eee8" stroke="#dfc7bd" stroke-width="2"/>
+  <text x="126" y="346" font-family="Microsoft YaHei, Arial, sans-serif" font-size="26" font-weight="800" fill="#261f1d">LOOK PREVIEW</text>
+  <text x="126" y="384" font-family="Microsoft YaHei, Arial, sans-serif" font-size="19" fill="#7c625b">Separated local product images, composed as one outfit.</text>
+  {preview}
+  <rect x="690" y="292" width="286" height="500" rx="18" fill="#261f1d"/>
+  <text x="728" y="356" font-family="Microsoft YaHei, Arial, sans-serif" font-size="31" font-weight="900" fill="#fffaf4">COPY THIS</text>
+  <text x="728" y="398" font-family="Microsoft YaHei, Arial, sans-serif" font-size="31" font-weight="900" fill="#fffaf4">OUTFIT</text>
+  <text x="728" y="472" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" fill="#ead7d0">1. Pick the top</text>
+  <text x="728" y="520" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" fill="#ead7d0">2. Match bottoms</text>
+  <text x="728" y="568" font-family="Microsoft YaHei, Arial, sans-serif" font-size="22" fill="#ead7d0">3. Add shoes + bag</text>
+  <text x="728" y="646" font-family="Microsoft YaHei, Arial, sans-serif" font-size="19" fill="#c9aaa0">Prices hidden by default.</text>
+  <text x="728" y="686" font-family="Microsoft YaHei, Arial, sans-serif" font-size="19" fill="#c9aaa0">No platform images used.</text>
+  <text x="92" y="834" font-family="Microsoft YaHei, Arial, sans-serif" font-size="28" font-weight="900" fill="#261f1d">PRODUCT CARDS</text>
+  {''.join(cards)}
+  <text x="92" y="1264" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#7d6a64">Internal draft: reference images inform layout only; product materials come from the local library.</text>
+</svg>
+"""
+
+
+def _single_card_preview(products: list[ProductMatch], categories: list[str]) -> str:
+    placements = {
+        "top": (252, 418, 230, 172),
+        "bottom": (264, 580, 210, 218),
+        "shoes": (134, 700, 168, 86),
+        "bag": (490, 514, 116, 112),
+        "accessory": (504, 668, 92, 92),
+    }
+    parts = [
+        '<ellipse cx="366" cy="766" rx="210" ry="24" fill="#e2d1ca"/>',
+    ]
+    for category in categories:
+        if category not in placements:
+            continue
+        match = next((item for item in products if item.product.category == category), None)
+        x, y, width, height = placements[category]
+        parts.append(_single_card_image(x, y, width, height, match, category))
+    return "\n  ".join(parts)
+
+
+def _single_card_image(x: int, y: int, width: int, height: int, match: ProductMatch | None, category: str) -> str:
+    label = _category_title(category)
+    image_href = _image_href(match.product.image_path) if match else None
+    image_content = (
+        f'<image href="{escape(image_href)}" x="{x}" y="{y}" width="{width}" height="{height}" preserveAspectRatio="xMidYMid meet"/>'
+        if image_href
+        else f'<text x="{x + width / 2}" y="{y + height / 2}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="18" fill="#7c625b">Missing {escape(label)}</text>'
+    )
+    return f"""
+  <g>
+    <rect x="{x - 12}" y="{y - 12}" width="{width + 24}" height="{height + 24}" rx="18" fill="#fffaf4" stroke="#d9c0b7" stroke-width="2"/>
+    {image_content}
+  </g>"""
+
+
+def _single_card_product(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    match: ProductMatch | None,
+    category: str,
+    show_prices: bool,
+) -> str:
+    label = _category_title(category)
+    if match:
+        name, second = _name_lines(match.product.name, 10)
+        detail = f"{match.product.price} CNY" if show_prices and match.product.price else "Local material"
+        image_href = _image_href(match.product.image_path)
+    else:
+        name, second = f"Missing {label}", ""
+        detail = "Add material"
+        image_href = None
+    image_content = (
+        f'<image href="{escape(image_href)}" x="{x + 18}" y="{y + 38}" width="84" height="84" preserveAspectRatio="xMidYMid meet"/>'
+        if image_href
+        else f'<text x="{x + 60}" y="{y + 86}" text-anchor="middle" font-family="Microsoft YaHei, Arial, sans-serif" font-size="15" fill="#7c625b">Missing</text>'
+    )
+    return f"""
+  <g>
+    <rect x="{x}" y="{y}" width="{width}" height="{height}" rx="16" fill="#fffaf4" stroke="#dcc4bb" stroke-width="2"/>
+    <text x="{x + 18}" y="{y + 29}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="16" font-weight="800" fill="#a36a62">{escape(label)}</text>
+    {image_content}
+    <text x="{x + 116}" y="{y + 66}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="20" font-weight="900" fill="#261f1d">{escape(name)}</text>
+    {_second_name_line(x + 116, y + 94, second)}
+    <text x="{x + 116}" y="{y + (122 if second else 100)}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="16" fill="#7c625b">{escape(detail)}</text>
+  </g>
 """
 
 
@@ -294,6 +420,15 @@ def _category_label(category: str) -> str:
         "bag": "包",
         "accessory": "配饰",
     }.get(category, category)
+
+def _category_title(category: str) -> str:
+    return {
+        "top": "TOP",
+        "bottom": "BOTTOM",
+        "shoes": "SHOES",
+        "bag": "BAG",
+        "accessory": "ACCESSORY",
+    }.get(category, category.upper())
 
 
 def _category_summary(categories: list[str]) -> str:

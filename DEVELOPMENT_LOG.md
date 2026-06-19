@@ -1,5 +1,51 @@
 # Outfit Trend Scout Development Log
 
+## 2026-06-19
+
+### Completed
+
+- Phase 2 reference audit notes.
+  - Added `references/template_notes.md`.
+  - Converted the six local reference images into text-only layout notes.
+  - Kept the boundary explicit: references are internal inspiration only, not
+    publishable material.
+- Phase 2 template specification layer.
+  - Added template specs for `single-outfit-card`, `reference-product-list`,
+    `core-item-mix`, `cool-girl-board`, `five-look-grid`, and
+    `eight-look-collage`.
+  - Kept `render-board --template` choices limited to implemented renderable
+    templates.
+  - Extended `scripts/verify_render_templates.py` to verify the specs and the
+    non-renderable boundary.
+- Phase 2 `single-outfit-card` first render pass.
+  - Made `single-outfit-card` selectable from `render-board --template`.
+  - Added a distinct formula-card SVG/HTML/PNG layout with a larger outfit
+    preview, product cards, and lightweight styling notes.
+  - Added `scripts/verify_render_template_single_outfit.py`.
+- Inspiration formula layer.
+  - Added `data/inspirations.csv` as a manual-first inspiration library.
+  - Added `inspirations add/list/formulas` for XHS, Douyin, Instagram, Taobao,
+    Weibo, and Pinterest references.
+  - Marked XHS, Douyin, and Instagram as priority inspiration platforms.
+  - Updated the reference boundary: platform images can be used for internal
+    outfit analysis, item detection, visual attribute notes, search keywords,
+    and item crops.
+  - Kept platform image crops internal-only by default; they do not enter
+    publishable material matching unless rights are confirmed separately.
+  - Added `inspirations inspect-image` to create an editable shopping brief
+    from a local reference image plus manually reviewed item, keyword, and crop
+    hints.
+  - Added `scripts/verify_inspirations.py`.
+
+### Verification
+
+```powershell
+$env:PYTHONPATH = "src"
+python scripts\verify_render_templates.py
+python scripts\verify_render_template_single_outfit.py
+python scripts\verify_inspirations.py
+```
+
 ## 2026-06-15
 
 ### Completed

@@ -69,6 +69,10 @@ Boundary:
 - Do not copy people, products, watermarks, logos, brand visuals, or the original
   image composition exactly.
 - Keep the reference image out of default material matching.
+- Reference images may be inspected to identify garment categories, silhouettes,
+  colors, likely search keywords, and internal-only item crops.
+- Cropped items from platform images stay internal unless rights are confirmed
+  separately.
 - Document each derived template with its intent and source boundary.
 
 ## 3. Real Material Replacement

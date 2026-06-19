@@ -33,6 +33,7 @@ def ensure_default_project_files(root: Path) -> list[InitResult]:
         "config/keywords.yaml": DEFAULT_KEYWORDS,
         "config/style_library.yaml": DEFAULT_STYLE_LIBRARY,
         "data/product_library.csv": DEFAULT_PRODUCT_LIBRARY,
+        "data/inspirations.csv": DEFAULT_INSPIRATIONS,
     }
     for relative_file, content in default_files.items():
         path = root / relative_file
@@ -84,6 +85,10 @@ demo-straight-pants,高腰直筒裤,bottom,99,data/materials/demo-straight-pants
 demo-loafers,厚底乐福鞋,shoes,79,data/materials/demo-loafers.png,manual-demo,usable,小个子显高|极简通勤,通勤|约会,黑色,Demo row; replace with authorized product image
 demo-tote-bag,简约托特包,bag,69,data/materials/demo-tote-bag.png,manual-demo,usable,Clean fit|知识分子风,通勤|上课,米白,Demo row; replace with authorized product image
 demo-hair-clip,银色发夹,accessory,19,data/materials/demo-hair-clip.png,manual-demo,internal,Clean fit|基础配色,日常|约会,银色,Internal reference only
+"""
+
+
+DEFAULT_INSPIRATIONS = """inspiration_id,platform,source,title,style,scene,formula,categories,colors,priority,notes,boundary,created_at
 """
 
 

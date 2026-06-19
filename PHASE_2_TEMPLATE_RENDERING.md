@@ -32,6 +32,8 @@ Out of scope:
   compositions from reference images.
 - Reusing XHS/Taobao platform images as publishable material without confirmed
   rights.
+- Treating cropped items from platform reference images as publishable product
+  material by default.
 - Presenting AI-generated images as real try-on photos or product evidence.
 
 ## Current Reference Set
@@ -251,7 +253,8 @@ Phase 2 is ready when:
   materials.
 - Missing products remain visible as placeholders instead of being hidden.
 - Internal/reference-only rows do not enter default publishable rendering.
+- Platform reference image crops may be used for internal item analysis, but do
+  not enter default publishable rendering unless rights are confirmed.
 - Generated boards do not copy reference people, products, watermarks, logos,
   brand visuals, or exact compositions.
 - Focused verification scripts pass for every new workflow.
-

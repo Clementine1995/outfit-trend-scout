@@ -137,7 +137,8 @@ def _run_powershell_renderer(payload: dict[str, object]) -> str:
         payload_path = temp_path / "payload.json"
         script_path = temp_path / "render-board.ps1"
         payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8-sig")
-        script_path.write_text(POWERSHELL_RENDERER, encoding="utf-8-sig")
+        renderer = SINGLE_OUTFIT_CARD_RENDERER if payload.get("template") == "single-outfit-card" else POWERSHELL_RENDERER
+        script_path.write_text(renderer, encoding="utf-8-sig")
         result = subprocess.run(
             [
                 "powershell",
@@ -202,6 +203,275 @@ def _run_powershell_crop_preview(payload: dict[str, object]) -> str:
 def _ascii_slug(value: str) -> str:
     cleaned = "".join(char.lower() if char.isascii() and char.isalnum() else "-" for char in value.strip())
     return "-".join(part for part in cleaned.split("-") if part) or "board"
+
+
+SINGLE_OUTFIT_CARD_RENDERER = r"""
+param([string]$PayloadPath, [string]$OutputPath)
+
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+
+$payload = Get-Content -Raw -Encoding UTF8 -LiteralPath $PayloadPath | ConvertFrom-Json
+$width = 1080
+$height = 1350
+$bmp = New-Object System.Drawing.Bitmap $width, $height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+
+function ColorFromHex([string]$hex) {
+    return [System.Drawing.ColorTranslator]::FromHtml($hex)
+}
+
+function Brush([string]$hex) {
+    return New-Object System.Drawing.SolidBrush (ColorFromHex $hex)
+}
+
+function Pen([string]$hex, [float]$width = 1) {
+    return New-Object System.Drawing.Pen (ColorFromHex $hex), $width
+}
+
+function FontYahei([float]$size, [System.Drawing.FontStyle]$style = [System.Drawing.FontStyle]::Regular) {
+    return New-Object System.Drawing.Font -ArgumentList "Microsoft YaHei", $size, $style, ([System.Drawing.GraphicsUnit]::Pixel)
+}
+
+function FillRect([int]$x, [int]$y, [int]$w, [int]$h, [string]$fill) {
+    $brush = Brush $fill
+    $g.FillRectangle($brush, $x, $y, $w, $h)
+    $brush.Dispose()
+}
+
+function StrokeRect([int]$x, [int]$y, [int]$w, [int]$h, [string]$stroke, [int]$lineWidth = 2) {
+    $pen = Pen $stroke $lineWidth
+    $g.DrawRectangle($pen, $x, $y, $w, $h)
+    $pen.Dispose()
+}
+
+function DrawText([string]$text, [float]$x, [float]$y, [float]$size, [string]$color, [bool]$bold = $false) {
+    $style = if ($bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+    $font = FontYahei $size $style
+    $brush = Brush $color
+    $g.DrawString($text, $font, $brush, $x, $y)
+    $font.Dispose()
+    $brush.Dispose()
+}
+
+function DrawCenteredText([string]$text, [float]$x, [float]$y, [float]$w, [float]$h, [float]$size, [string]$color, [bool]$bold = $false) {
+    $style = if ($bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+    $font = FontYahei $size $style
+    $brush = Brush $color
+    $format = New-Object System.Drawing.StringFormat
+    $format.Alignment = [System.Drawing.StringAlignment]::Center
+    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $rect = New-Object System.Drawing.RectangleF $x, $y, $w, $h
+    $g.DrawString($text, $font, $brush, $rect, $format)
+    $format.Dispose()
+    $font.Dispose()
+    $brush.Dispose()
+}
+
+function ClipText([string]$text, [int]$maxChars) {
+    if ($text.Length -le $maxChars) { return $text }
+    return $text.Substring(0, [Math]::Max(0, $maxChars - 1)) + "..."
+}
+
+function NameLines([string]$text, [int]$lineChars = 9) {
+    $clean = $text.Trim()
+    if ($clean.Length -le $lineChars) { return @($clean, "") }
+    $breakAt = $clean.LastIndexOf(" ", [Math]::Min($lineChars, $clean.Length - 1))
+    if ($breakAt -lt 5) { $breakAt = $lineChars }
+    $first = $clean.Substring(0, $breakAt).Trim()
+    $rest = $clean.Substring($breakAt).Trim()
+    if ($rest.Length -gt $lineChars) {
+        $rest = ClipText $rest $lineChars
+    }
+    return @($first, $rest)
+}
+
+function CategoryTitle([string]$category) {
+    switch ($category) {
+        "top" { return "TOP" }
+        "bottom" { return "BOTTOM" }
+        "shoes" { return "SHOES" }
+        "bag" { return "BAG" }
+        "accessory" { return "ACCESSORY" }
+        default { return $category.ToUpperInvariant() }
+    }
+}
+
+function NumberValue([object]$value) {
+    if ($null -eq $value) { return 0.0 }
+    $text = ([string]$value).Trim()
+    if (-not $text) { return 0.0 }
+    return [double]$text
+}
+
+function CropBounds([System.Drawing.Bitmap]$img, [object]$product) {
+    if (-not $product) {
+        return New-Object System.Drawing.Rectangle 0, 0, $img.Width, $img.Height
+    }
+    $leftPct = NumberValue $product.crop_left_pct
+    $topPct = NumberValue $product.crop_top_pct
+    $rightPct = NumberValue $product.crop_right_pct
+    $bottomPct = NumberValue $product.crop_bottom_pct
+    if (($leftPct + $topPct + $rightPct + $bottomPct) -le 0) {
+        return New-Object System.Drawing.Rectangle 0, 0, $img.Width, $img.Height
+    }
+    $left = [int]($img.Width * $leftPct / 100.0)
+    $top = [int]($img.Height * $topPct / 100.0)
+    $right = [int]($img.Width - ($img.Width * $rightPct / 100.0))
+    $bottom = [int]($img.Height - ($img.Height * $bottomPct / 100.0))
+    $left = [Math]::Max(0, [Math]::Min($img.Width - 2, $left))
+    $top = [Math]::Max(0, [Math]::Min($img.Height - 2, $top))
+    $right = [Math]::Max($left + 1, [Math]::Min($img.Width, $right))
+    $bottom = [Math]::Max($top + 1, [Math]::Min($img.Height, $bottom))
+    return New-Object System.Drawing.Rectangle $left, $top, ($right - $left), ($bottom - $top)
+}
+
+function DrawImageFit([object]$product, [int]$x, [int]$y, [int]$w, [int]$h, [string]$fallback) {
+    $path = if ($product) { [string]$product.resolved_image_path } else { "" }
+    if ($path -and (Test-Path -LiteralPath $path)) {
+        $img = [System.Drawing.Bitmap]::FromFile($path)
+        try {
+            $source = CropBounds $img $product
+            $padding = [int]([Math]::Min($w, $h) * (NumberValue $product.padding_pct) / 100.0)
+            $fitX = $x + $padding
+            $fitY = $y + $padding
+            $fitW = [Math]::Max(1, $w - ($padding * 2))
+            $fitH = [Math]::Max(1, $h - ($padding * 2))
+            $scale = [Math]::Min($fitW / $source.Width, $fitH / $source.Height)
+            $drawW = [int]($source.Width * $scale)
+            $drawH = [int]($source.Height * $scale)
+            $drawX = [int]($x + (($w - $drawW) / 2))
+            $drawY = [int]($y + (($h - $drawH) / 2))
+            $destRect = New-Object System.Drawing.Rectangle $drawX, $drawY, $drawW, $drawH
+            $g.DrawImage($img, $destRect, $source, [System.Drawing.GraphicsUnit]::Pixel)
+        }
+        finally {
+            $img.Dispose()
+        }
+    } else {
+        DrawCenteredText $fallback $x $y $w $h 16 "#7c625b"
+    }
+}
+
+function ProductFor([string]$category) {
+    return $payload.products | Where-Object { $_.category -eq $category } | Select-Object -First 1
+}
+
+function DrawSoftCard([int]$x, [int]$y, [int]$w, [int]$h, [string]$fill = "#fffaf4") {
+    FillRect $x $y $w $h $fill
+    StrokeRect $x $y $w $h "#dcc4bb" 2
+}
+
+function DrawProductCard([string]$category, [int]$x, [int]$y, [int]$w, [int]$h) {
+    $product = ProductFor $category
+    DrawSoftCard $x $y $w $h "#fffdf9"
+    DrawCenteredText (CategoryTitle $category) ($x + 20) ($y + 18) ($w - 40) 28 22 "#261f1d" $false
+    $imageH = [Math]::Max(110, $h - 118)
+    if ($product) {
+        $nameLines = NameLines ([string]$product.name) 18
+        DrawImageFit $product ($x + 26) ($y + 58) ($w - 52) $imageH "Missing"
+        $detail = if ([bool]$payload.show_prices -and $product.price) { "$($product.price) CNY" } else { "Local material" }
+    } else {
+        $nameLines = @("Missing $(CategoryTitle $category)", "")
+        $detail = "Add material"
+        DrawCenteredText "Missing" ($x + 26) ($y + 58) ($w - 52) $imageH 15 "#7c625b"
+    }
+    $textY = $y + $h - 56
+    DrawCenteredText $nameLines[0] ($x + 18) $textY ($w - 36) 24 20 "#261f1d" $true
+    if ($nameLines[1]) {
+        DrawCenteredText $nameLines[1] ($x + 18) ($textY + 24) ($w - 36) 22 18 "#261f1d" $true
+    } else {
+        DrawCenteredText $detail ($x + 18) ($textY + 26) ($w - 36) 22 15 "#7c625b" $false
+    }
+}
+
+function DrawListCard([string]$category, [int]$x, [int]$y, [int]$w, [int]$h) {
+    $product = ProductFor $category
+    DrawSoftCard $x $y $w $h "#fffdf9"
+    DrawText (CategoryTitle $category) ($x + 18) ($y + 18) 18 "#a45f68" $true
+    if ($product) {
+        $nameLines = NameLines ([string]$product.name) 12
+        DrawImageFit $product ($x + 18) ($y + 48) 92 ($h - 64) "Missing"
+        DrawText $nameLines[0] ($x + 126) ($y + 56) 20 "#261f1d" $true
+        if ($nameLines[1]) {
+            DrawText $nameLines[1] ($x + 126) ($y + 82) 20 "#261f1d" $true
+        }
+        DrawText "Local material" ($x + 126) ($y + $h - 30) 15 "#7c625b"
+    } else {
+        DrawCenteredText "Missing" ($x + 18) ($y + 48) 92 ($h - 64) 15 "#7c625b"
+        DrawText "Add material" ($x + 126) ($y + 68) 18 "#261f1d" $true
+    }
+}
+
+try {
+    FillRect 0 0 $width $height "#efced1"
+    FillRect 34 34 1012 1282 "#fffaf2"
+    StrokeRect 34 34 1012 1282 "#dfaeb2" 2
+
+    $title = ClipText "$($payload.scene) / $($payload.style)" 18
+    DrawText "FORMULA 01" 86 70 28 "#c66f78" $true
+    DrawCenteredText "一套照着买" 410 82 260 54 36 "#261f1d" $true
+    DrawCenteredText $title 94 142 888 82 58 "#261f1d" $true
+    FillRect 770 76 90 44 "#fff0b8"
+    StrokeRect 770 76 90 44 "#e8c874" 2
+    DrawCenteredText "约会" 770 76 90 44 22 "#261f1d" $true
+    FillRect 872 76 90 44 "#fff0b8"
+    StrokeRect 872 76 90 44 "#e8c874" 2
+    DrawCenteredText "通勤" 872 76 90 44 22 "#261f1d" $true
+    DrawCenteredText "TOP + BOTTOM + SHOES + BAG" 168 232 744 38 24 "#a45f68" $false
+    $budgetText = if ($payload.budget) { "Budget $($payload.budget)" } else { "Budget optional" }
+    DrawCenteredText $budgetText 418 272 244 34 19 "#8d6b63" $false
+
+    DrawSoftCard 70 330 620 760 "#fffdf9"
+    DrawCenteredText "LOOK PREVIEW" 108 364 544 32 26 "#261f1d" $true
+    DrawCenteredText "local product composition / no platform images" 108 404 544 24 18 "#7c625b" $false
+    $shadowBrush = Brush "#e2d1ca"
+    $g.FillEllipse($shadowBrush, 176, 1006, 420, 52)
+    $shadowBrush.Dispose()
+
+    $placements = @{
+        top = @{x=250; y=458; w=270; h=210}
+        bottom = @{x=262; y=664; w=244; h=310}
+        shoes = @{x=122; y=928; w=250; h=112}
+        bag = @{x=522; y=596; w=132; h=118}
+        accessory = @{x=532; y=782; w=96; h=96}
+    }
+    foreach ($category in $payload.categories) {
+        $placement = $placements[$category]
+        if (-not $placement) { continue }
+        $product = ProductFor $category
+        DrawSoftCard ([int]$placement.x - 10) ([int]$placement.y - 10) ([int]$placement.w + 20) ([int]$placement.h + 20) "#fffaf4"
+        DrawImageFit $product ([int]$placement.x) ([int]$placement.y) ([int]$placement.w) ([int]$placement.h) "Missing $(CategoryTitle $category)"
+    }
+
+    DrawText "PRODUCT LIST" 736 332 26 "#261f1d" $true
+    DrawListCard "top" 736 374 276 128
+    DrawListCard "bottom" 736 516 276 128
+    DrawListCard "shoes" 736 658 276 128
+    DrawListCard "bag" 736 800 276 128
+    DrawListCard "accessory" 736 942 276 128
+
+    FillRect 76 1136 928 72 "#f6d9dc"
+    StrokeRect 76 1136 928 72 "#dfaeb2" 2
+    DrawText "Tips" 106 1156 22 "#a45f68" $true
+    DrawText "prices hidden by default" 210 1158 20 "#5f504b"
+    DrawText "local material only" 500 1158 20 "#5f504b"
+    DrawText "missing items stay visible" 740 1158 20 "#5f504b"
+    DrawText "Internal draft: references inform layout only; product materials come from the local library." 86 1252 18 "#8d6b63"
+
+    $outputPath = [string]$OutputPath
+    [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($outputPath)) | Out-Null
+    $bmp.Save($outputPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Output "PNG_OUTPUT=$outputPath"
+    Write-Output "PNG_EXISTS=$(Test-Path -LiteralPath $outputPath)"
+}
+finally {
+    $g.Dispose()
+    $bmp.Dispose()
+}
+"""
 
 
 CROP_PREVIEW_RENDERER = r"""

@@ -4,8 +4,9 @@ Local CLI for scouting outfit trends, matching them to a curated style library,
 and drafting outfit-board content from local, owned, or authorized materials.
 
 The project is intentionally CLI-only for the first version. It does not reuse
-login state, bypass platform controls, or download XHS/Taobao platform images as
-publishable assets.
+login state or bypass platform controls. Platform images may be used as
+internal references for outfit analysis, item detection, and reference crops,
+but they are not publishable assets unless rights are confirmed.
 
 ## Current Status
 
@@ -94,6 +95,21 @@ python -m outfit_scout.cli analyze --days 7
 python -m outfit_scout.cli styles stats --days 7
 ```
 
+Record outfit inspirations as structured formulas. This is manual-first: links,
+screenshots, and notes are internal references. Platform reference images can
+be inspected to identify outfit structure, likely product categories, visual
+attributes, search keywords, and item crops, but those crops stay
+internal-only unless rights are confirmed.
+Priority inspiration platforms are XHS, Douyin, and Instagram; Taobao, Weibo,
+and Pinterest are supported as secondary references.
+
+```powershell
+python -m outfit_scout.cli inspirations add --platform xhs --source "https://example.com/note" --title "Short top commute formula" --style "Clean fit" --scene "通勤" --formula "short top + cargo pants + sneakers + small bag" --categories top,bottom,shoes,bag --colors "black|white|beige" --notes "manual inspiration only"
+python -m outfit_scout.cli inspirations list --platform xhs
+python -m outfit_scout.cli inspirations formulas
+python -m outfit_scout.cli inspirations inspect-image --image references/inspirations/example.jpg --id example-001 --title "Soft commute reference" --style "Clean fit" --scene "通勤" --formula "striped shirt + tank + wide-leg pants + sneakers + tote" --item top="striped shirt and tank" --keywords top="条纹衬衫 女|白色背心 内搭" --crop top=120,180,260,260
+```
+
 Generate content drafts:
 
 ```powershell
@@ -158,6 +174,8 @@ Use `--template` to choose the board layout. Current templates:
 - `two-piece`: compact top + bottom board; defaults to `top,bottom` when
   `--categories` is omitted.
 - `full-outfit`: full top, bottom, shoes, bag, and accessory board baseline.
+- `single-outfit-card`: Phase 2 formula-card template with a larger outfit
+  preview, product cards, and lightweight styling notes.
 
 ## Material Workflow
 
@@ -182,6 +200,10 @@ Important rules:
 - Direct image imports are intentionally internal-only until promoted.
 - Do not use XHS/Taobao platform images as publishable material unless rights
   are confirmed and reflected in the CSV.
+- Platform screenshots or saved reference images may be used to identify
+  categories, silhouettes, colors, and similar-item search keywords. Cropped
+  item references from those images must stay `internal` and should not be
+  rendered as publishable product material by default.
 
 Add direct internal-reference images:
 
@@ -250,8 +272,10 @@ python scripts\verify_materials_gaps.py
 python scripts\verify_materials_crop_preview.py
 python scripts\verify_materials_crop_review.py
 python scripts\verify_materials_local_image.py
+python scripts\verify_inspirations.py
 python scripts\verify_render_templates.py
 python scripts\verify_render_material_gate.py
+python scripts\verify_render_template_single_outfit.py
 python scripts\verify_stage2_render.py
 python scripts\verify_stage2_png.py
 ```
@@ -273,10 +297,12 @@ python scripts\verify_materials_crop_preview.py
 python scripts\verify_materials_crop_review.py
 python scripts\verify_materials_internal_image.py
 python scripts\verify_materials_local_image.py
+python scripts\verify_inspirations.py
 python scripts\verify_materials_shop_import.py
 python scripts\verify_materials_promote.py
 python scripts\verify_render_templates.py
 python scripts\verify_render_material_gate.py
+python scripts\verify_render_template_single_outfit.py
 python scripts\verify_stage2_render.py
 python scripts\verify_stage2_png.py
 ```

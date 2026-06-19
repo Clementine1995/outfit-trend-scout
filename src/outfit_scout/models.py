@@ -29,3 +29,20 @@ class TrendRecord:
 class CollectionResult:
     records: list[TrendRecord]
     unavailable_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class InspirationRecord:
+    inspiration_id: str
+    platform: str
+    source: str
+    title: str
+    style: str
+    scene: str
+    formula: str
+    categories: list[str] = field(default_factory=list)
+    colors: list[str] = field(default_factory=list)
+    priority: int = 2
+    notes: str = ""
+    boundary: str = "internal reference only; do not reuse platform images as publishable material"
+    created_at: str | None = None

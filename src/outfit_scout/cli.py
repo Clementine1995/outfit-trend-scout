@@ -8,6 +8,14 @@ from outfit_scout.analyzers.trend_analyzer import analyze_trends, build_style_st
 from outfit_scout.collectors.xhs_collector import collect_xhs_keyword, collect_xhs_manual_urls
 from outfit_scout.config import DEFAULT_CONFIG_DIR, ensure_default_project_files
 from outfit_scout.generators.topic_generator import generate_topics, write_board_briefs, write_daily_report
+from outfit_scout.inspirations import (
+    PRIORITY_PLATFORMS,
+    VALID_INSPIRATION_PLATFORMS,
+    add_inspiration,
+    formula_summary,
+    load_inspirations,
+    write_image_inspection_brief,
+)
 from outfit_scout.products import (
     REQUIRED_CATEGORIES,
     VALID_AUTH_STATUSES,
@@ -31,6 +39,7 @@ from outfit_scout.styles import load_style_library
 DEFAULT_DB_PATH = Path("data/trends.sqlite")
 DEFAULT_OUTPUT_DIR = Path("outputs")
 DEFAULT_PRODUCT_LIBRARY_PATH = Path("data/product_library.csv")
+DEFAULT_INSPIRATION_PATH = Path("data/inspirations.csv")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,6 +93,78 @@ def build_parser() -> argparse.ArgumentParser:
     )
     match_parser.add_argument("--limit", type=int, default=3, help="Maximum products per category.")
     match_parser.set_defaults(func=handle_match_products)
+
+    inspirations_parser = subparsers.add_parser("inspirations", help="Manage outfit inspiration formulas.")
+    inspirations_subparsers = inspirations_parser.add_subparsers(dest="inspirations_command", required=True)
+    add_inspiration_parser = inspirations_subparsers.add_parser("add", help="Add a manually reviewed inspiration formula.")
+    add_inspiration_parser.add_argument(
+        "--platform",
+        required=True,
+        choices=VALID_INSPIRATION_PLATFORMS,
+        help="Inspiration source platform. Priority sources are xhs, douyin, and instagram.",
+    )
+    add_inspiration_parser.add_argument("--source", required=True, help="URL or local reference path.")
+    add_inspiration_parser.add_argument("--title", required=True, help="Human-readable inspiration title.")
+    add_inspiration_parser.add_argument("--style", required=True, help="Style label, such as Clean fit or 韩系.")
+    add_inspiration_parser.add_argument("--scene", required=True, help="Scene label, such as 通勤 or 约会.")
+    add_inspiration_parser.add_argument(
+        "--formula",
+        required=True,
+        help="Outfit formula, such as short top + cargo pants + sneakers + small bag.",
+    )
+    add_inspiration_parser.add_argument(
+        "--categories",
+        required=True,
+        help="Comma-separated product categories used by the formula, e.g. top,bottom,shoes,bag.",
+    )
+    add_inspiration_parser.add_argument("--colors", default="", help="Optional pipe-separated color notes.")
+    add_inspiration_parser.add_argument("--priority", type=int, help="Priority 1-5. Defaults to 1 for priority platforms, else 2.")
+    add_inspiration_parser.add_argument("--notes", default="", help="Optional fit, silhouette, or boundary notes.")
+    add_inspiration_parser.add_argument("--id", help="Optional explicit inspiration id.")
+    add_inspiration_parser.add_argument("--inspirations", default=str(DEFAULT_INSPIRATION_PATH), help="Inspiration CSV path.")
+    add_inspiration_parser.set_defaults(func=handle_inspirations_add)
+
+    list_inspirations_parser = inspirations_subparsers.add_parser("list", help="List saved inspirations.")
+    list_inspirations_parser.add_argument("--platform", choices=VALID_INSPIRATION_PLATFORMS, help="Filter by platform.")
+    list_inspirations_parser.add_argument("--style", help="Filter by style text.")
+    list_inspirations_parser.add_argument("--scene", help="Filter by scene text.")
+    list_inspirations_parser.add_argument("--limit", type=int, default=20, help="Maximum rows to show.")
+    list_inspirations_parser.add_argument("--inspirations", default=str(DEFAULT_INSPIRATION_PATH), help="Inspiration CSV path.")
+    list_inspirations_parser.set_defaults(func=handle_inspirations_list)
+
+    formulas_parser = inspirations_subparsers.add_parser("formulas", help="Summarize saved outfit formulas.")
+    formulas_parser.add_argument("--limit", type=int, default=20, help="Maximum formulas to show.")
+    formulas_parser.add_argument("--inspirations", default=str(DEFAULT_INSPIRATION_PATH), help="Inspiration CSV path.")
+    formulas_parser.set_defaults(func=handle_inspirations_formulas)
+
+    inspect_parser = inspirations_subparsers.add_parser("inspect-image", help="Create a shopping brief from a local inspiration image.")
+    inspect_parser.add_argument("--image", required=True, help="Local inspiration image path.")
+    inspect_parser.add_argument("--id", required=True, help="Brief id, such as pinterest-0002.")
+    inspect_parser.add_argument("--title", default="", help="Brief title.")
+    inspect_parser.add_argument("--style", default="", help="Style label.")
+    inspect_parser.add_argument("--scene", default="", help="Scene label.")
+    inspect_parser.add_argument("--formula", default="", help="Outfit formula.")
+    inspect_parser.add_argument(
+        "--item",
+        action="append",
+        default=[],
+        help="Item description as category=value. Repeat, e.g. --item top=\"pink striped shirt\".",
+    )
+    inspect_parser.add_argument(
+        "--keywords",
+        action="append",
+        default=[],
+        help="Search keywords as category=value1|value2. Repeat per category.",
+    )
+    inspect_parser.add_argument(
+        "--crop",
+        action="append",
+        default=[],
+        help="Reference crop box as category=x,y,w,h. Repeat per category.",
+    )
+    inspect_parser.add_argument("--notes", default="", help="Optional shopping or fit notes.")
+    inspect_parser.add_argument("--output", help="Output Markdown path. Defaults to references/inspirations/<id>-shopping-brief.md.")
+    inspect_parser.set_defaults(func=handle_inspirations_inspect_image)
 
     materials_parser = subparsers.add_parser("materials", help="Check and maintain local product materials.")
     materials_subparsers = materials_parser.add_subparsers(dest="materials_command", required=True)
@@ -464,6 +545,99 @@ def handle_match_products(args: argparse.Namespace) -> int:
             print(f"  - {product.name} | price={price} | auth={product.authorization_status} | publishable={publishable}{demo_note}")
             print(f"    image: {product.image_path}")
             print(f"    score={match.score} | reasons: {', '.join(match.reasons)}")
+    return 0
+
+
+def handle_inspirations_add(args: argparse.Namespace) -> int:
+    categories = _parse_categories(args.categories)
+    colors = _split_cli_tags(args.colors)
+    record = add_inspiration(
+        Path(args.inspirations),
+        platform=args.platform,
+        source=args.source,
+        title=args.title,
+        style=args.style,
+        scene=args.scene,
+        formula=args.formula,
+        categories=categories,
+        colors=colors,
+        priority=args.priority,
+        notes=args.notes,
+        inspiration_id=args.id,
+    )
+    priority_note = "priority source" if record.platform in PRIORITY_PLATFORMS else "secondary source"
+    print(f"Added inspiration: {record.inspiration_id}")
+    print(f"Platform: {record.platform} ({priority_note})")
+    print(f"Source: {record.source}")
+    print(f"Style/scene: {record.style} / {record.scene}")
+    print(f"Formula: {record.formula}")
+    print(f"Categories: {', '.join(record.categories)}")
+    if record.colors:
+        print(f"Colors: {', '.join(record.colors)}")
+    if record.notes:
+        print(f"Notes: {record.notes}")
+    print(f"Boundary: {record.boundary}")
+    return 0
+
+
+def handle_inspirations_list(args: argparse.Namespace) -> int:
+    if args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+    records = load_inspirations(Path(args.inspirations))
+    filtered = _filter_inspirations(records, platform=args.platform, style=args.style, scene=args.scene)
+    print(f"Inspirations: {args.inspirations}")
+    print(f"Priority platforms: {', '.join(PRIORITY_PLATFORMS)}")
+    print(f"Rows shown: {min(args.limit, len(filtered))} of {len(filtered)} matched / {len(records)} total")
+    for record in filtered[: args.limit]:
+        print(f"- {record.inspiration_id} | {record.platform} | priority={record.priority}")
+        print(f"  title: {record.title}")
+        print(f"  style/scene: {record.style} / {record.scene}")
+        print(f"  formula: {record.formula}")
+        print(f"  categories: {', '.join(record.categories)}")
+        print(f"  source: {record.source}")
+    if not filtered:
+        print("No inspirations matched. Add one with `inspirations add`.")
+    return 0
+
+
+def handle_inspirations_formulas(args: argparse.Namespace) -> int:
+    if args.limit <= 0:
+        raise ValueError("--limit must be greater than 0")
+    records = load_inspirations(Path(args.inspirations))
+    summaries = formula_summary(records)
+    print(f"Formula summary: {args.inspirations}")
+    print(f"Rows: {len(records)} | formulas: {len(summaries)}")
+    for formula, count, examples in summaries[: args.limit]:
+        platforms = ", ".join(sorted({record.platform for record in examples}))
+        categories = ", ".join(examples[0].categories)
+        print(f"- count={count} | platforms={platforms}")
+        print(f"  formula: {formula}")
+        print(f"  categories: {categories}")
+        print(f"  sample: {examples[0].inspiration_id} | {examples[0].title}")
+    if not summaries:
+        print("No formulas yet. Add inspirations from xhs, douyin, instagram, taobao, weibo, or pinterest.")
+    return 0
+
+
+def handle_inspirations_inspect_image(args: argparse.Namespace) -> int:
+    image_path = Path(args.image)
+    output_path = Path(args.output) if args.output else Path("references/inspirations") / f"{args.id}-shopping-brief.md"
+    brief = write_image_inspection_brief(
+        image_path=image_path,
+        output_path=output_path,
+        inspiration_id=args.id,
+        title=args.title,
+        style=args.style,
+        scene=args.scene,
+        formula=args.formula,
+        items=_parse_key_values(args.item, "--item"),
+        keywords=_parse_keyword_values(args.keywords),
+        crops=_parse_crop_values(args.crop),
+        notes=args.notes,
+    )
+    print(f"Shopping brief: {brief}")
+    print("Boundary: internal reference only; use it for item identification, search keywords, and material gaps.")
+    print("Next: find owned/authorized similar items, then add them with `materials add-local-image`.")
     return 0
 
 
@@ -973,6 +1147,56 @@ def _filter_materials(
             continue
         filtered.append(product)
     return filtered
+
+
+def _filter_inspirations(records, platform: str | None, style: str | None, scene: str | None):
+    filtered = []
+    for record in records:
+        if platform and record.platform != platform:
+            continue
+        if style and style.lower() not in record.style.lower():
+            continue
+        if scene and scene.lower() not in record.scene.lower():
+            continue
+        filtered.append(record)
+    return sorted(filtered, key=lambda item: (item.priority, item.created_at or "", item.inspiration_id))
+
+
+def _parse_key_values(values: list[str], option_name: str) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for value in values:
+        if "=" not in value:
+            raise ValueError(f"{option_name} must use category=value")
+        key, text = value.split("=", 1)
+        category = key.strip().lower()
+        _parse_categories(category)
+        text = text.strip()
+        if not text:
+            raise ValueError(f"{option_name} value cannot be empty")
+        parsed[category] = text
+    return parsed
+
+
+def _parse_keyword_values(values: list[str]) -> dict[str, list[str]]:
+    parsed = _parse_key_values(values, "--keywords")
+    return {category: _split_cli_tags(text) for category, text in parsed.items()}
+
+
+def _parse_crop_values(values: list[str]) -> dict[str, tuple[int, int, int, int]]:
+    parsed: dict[str, tuple[int, int, int, int]] = {}
+    raw = _parse_key_values(values, "--crop")
+    for category, text in raw.items():
+        parts = [part.strip() for part in text.split(",") if part.strip()]
+        if len(parts) != 4:
+            raise ValueError("--crop must use category=x,y,w,h")
+        try:
+            x, y, width, height = [int(part) for part in parts]
+        except ValueError as exc:
+            raise ValueError("--crop values must be integers") from exc
+        if x < 0 or y < 0 or width <= 0 or height <= 0:
+            raise ValueError("--crop values must use non-negative x/y and positive w/h")
+        parsed[category] = (x, y, width, height)
+    return parsed
 
 
 def _count_by(products: list[Product], field: str) -> dict[str, int]:
